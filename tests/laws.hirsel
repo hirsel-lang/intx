@@ -231,3 +231,56 @@ fn fixed_full_products() {
     assert(fixed.div(fixed.MAX, fixed.ZERO, Ceil) == Error(DivisionByZero))
     assert(fixed.mul_div(fixed.ZERO, fixed.ZERO, fixed.ZERO, Floor) == Error(DivisionByZero))
 }
+
+@test
+fn each_bit_has_a_unique_byte_and_mask() {
+    for k in 0u32 .. 256 {
+        let i: u64 = int.widen(k)
+        let mask: u8 = 1u8 << int.narrow(i % 8)
+        let mut le: Inline[u8, 32] = [0; 32]
+        let mut be: Inline[u8, 32] = [0; 32]
+        le[i / 8] = mask
+        be[31 - i / 8] = mask
+        let single = u256.shl(u256.ONE, k)
+        assert(u256.from_le_bytes(le) == single)
+        assert(u256.from_be_bytes(be) == single)
+        let low = u256.to_le_bytes(single)
+        let high = u256.to_be_bytes(single)
+        assert(inline.as_list(low) == inline.as_list(le))
+        assert(inline.as_list(high) == inline.as_list(be))
+        assert(u256.leading_zeros(single) == 255 - k)
+        assert(u256.trailing_zeros(single) == k)
+        let rest = u256.bit_xor(u256.MAX, single)
+        assert(u256.bit_not(single) == rest)
+        assert(u256.bit_and(single, rest) == u256.ZERO)
+        assert(u256.bit_or(single, rest) == u256.MAX)
+        assert(u256.shr(single, k) == u256.ONE)
+    }
+}
+
+@test
+fn round_with_a_full_width_remainder() {
+    let divisor = u256.wrapping_sub(u256.MAX, u256.ONE)
+    let half = u256.shr(u256.MAX, 1)
+    let below = u256.wrapping_sub(half, u256.ONE)
+    let above = u256.wrapping_add(half, u256.ONE)
+    assert(u256.mul_div(below, u256.ONE, divisor, HalfUp) == Ok(u256.ZERO))
+    assert(u256.mul_div(half, u256.ONE, divisor, HalfUp) == Ok(u256.ONE))
+    assert(u256.mul_div(half, u256.ONE, divisor, HalfEven) == Ok(u256.ZERO))
+    assert(u256.mul_div(half, u256.from_u64(3), divisor, HalfEven) == Ok(u256.from_u64(2)))
+    assert(u256.mul_div(above, u256.ONE, divisor, HalfEven) == Ok(u256.ONE))
+}
+
+@test
+fn fixed_chain_rounds_at_each_operation() {
+    let a = result.unwrap(fixed.parse("0.123456789012345678"))
+    let b = result.unwrap(fixed.parse("0.876543210987654321"))
+    let d = result.unwrap(fixed.parse("0.375"))
+    let product = result.unwrap(fixed.mul(a, b, Floor))
+    assert(fixed.to_raw(product) == u128.from_u64(108215210259106841))
+    let two_steps = result.unwrap(fixed.div(product, d, Floor))
+    assert(fixed.to_raw(two_steps) == u128.from_u64(288573894024284909))
+    let once = result.unwrap(fixed.mul_div(a, b, d, Floor))
+    assert(fixed.to_raw(once) == u128.from_u64(288573894024284910))
+    assert(fixed.to_decimal(once) == "0.28857389402428491")
+}
