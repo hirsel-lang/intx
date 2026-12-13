@@ -130,3 +130,54 @@ fn unsigned_notation() {
     assert(u128.to_hex(x) == "123456789abcdef00123456789abcdef")
     assert(u128.parse_hex("123456789ABCDEF00123456789ABCDEF") == Ok(x))
 }
+
+@test
+fn signed_extremes() {
+    let minus = i128.from_i64(-1)
+    assert(i128.checked_neg(i128.MIN) == Error(Overflow))
+    assert(i128.wrapping_abs(i128.MIN) == i128.MIN)
+    assert(i128.saturating_abs(i128.MIN) == i128.MAX)
+    assert(i128.checked_abs(i128.MIN) == Error(Overflow))
+    assert(i128.saturating_neg(i128.MIN) == i128.MAX)
+    assert(i128.checked_div(i128.MIN, minus) == Error(Overflow))
+    assert(i128.checked_rem(i128.MIN, minus) == Error(Overflow))
+    assert(i128.div_rem(i128.MIN, i128.ZERO) == Error(DivisionByZero))
+    assert(i128.checked_add(i128.MAX, i128.ONE) == Error(Overflow))
+    assert(i128.checked_sub(i128.MIN, i128.ONE) == Error(Overflow))
+    assert(i128.wrapping_add(i128.MAX, i128.ONE) == i128.MIN)
+    assert(i128.saturating_sub(i128.MIN, i128.ONE) == i128.MIN)
+    assert(i128.saturating_mul(i128.MIN, minus) == i128.MAX)
+    assert(i128.mul_div(i128.MIN, i128.MIN, i128.MIN, HalfEven) == Ok(i128.MIN))
+    assert(i128.shr(i128.MIN, 127) == minus)
+    assert(i128.shr(minus, 128) == minus)
+    assert(i128.shl(minus, 127) == i128.MIN)
+}
+
+@test
+fn signs_and_rounding() {
+    let a = i128.from_i64(-5)
+    let b = i128.from_i64(2)
+    assert(i128.div_rem(a, b) == Ok((i128.from_i64(-2), i128.from_i64(-1))))
+    assert(i128.mul_div(a, i128.ONE, b, Floor) == Ok(i128.from_i64(-3)))
+    assert(i128.mul_div(a, i128.ONE, b, Ceil) == Ok(i128.from_i64(-2)))
+    assert(i128.mul_div(a, i128.ONE, b, HalfEven) == Ok(i128.from_i64(-2)))
+    assert(i128.mul_div(a, i128.ONE, b, HalfUp) == Ok(i128.from_i64(-3)))
+    assert(i128.mul_div(i128.from_i64(7), i128.ONE, b, HalfEven) == Ok(i128.from_i64(4)))
+}
+
+@test
+fn signed_notation_and_range() {
+    let min = "-170141183460469231731687303715884105728"
+    assert(i128.parse(min) == Ok(i128.MIN))
+    assert(i128.to_decimal(i128.MIN) == min)
+    assert(i128.to_hex(i128.MIN) == "-80000000000000000000000000000000")
+    assert(i128.parse_hex("80000000000000000000000000000000") == Error(Overflow))
+    assert(i128.parse("-170141183460469231731687303715884105729") == Error(Overflow))
+    assert(i128.parse("-") == Error(Invalid))
+    assert(i128.from_u128(u128.MAX) == Error(Overflow))
+    assert(i128.to_u256(i128.MIN) == Error(Overflow))
+    assert(i128.from_u256(u256.MAX) == Error(Overflow))
+    assert(i128.to_i64(i128.from_u64(int.U64_MAX)) == Error(Overflow))
+    assert(i128.from_i64(int.I64_MIN) == i128.I128(hi: -1, lo: 0x8000000000000000))
+    assert(i128.MIN < i128.from_i64(-1) && i128.from_i64(-1) < i128.ZERO)
+}

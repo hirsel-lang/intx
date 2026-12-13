@@ -1,0 +1,310 @@
+/// Two's complement. The signed high word gives the record numeric ordering.
+pub type I128: ordered + key + send + codec {
+    hi: i64,
+    lo: u64
+}
+
+pub const ZERO: I128 = I128(hi: 0, lo: 0)
+
+pub const ONE: I128 = I128(hi: 0, lo: 1)
+
+pub const MIN: I128 = I128(hi: int.I64_MIN, lo: 0)
+
+pub const MAX: I128 = I128(hi: int.I64_MAX, lo: int.U64_MAX)
+
+pub fn from_i64(x: i64) -> I128 noalloc {
+    I128(hi: x >> 63, lo: int.truncate(x))
+}
+
+pub fn from_u64(x: u64) -> I128 noalloc {
+    I128(hi: 0, lo: x)
+}
+
+pub fn to_i64(x: I128) -> Result[i64, intx.Error] noalloc {
+    let v: i64 = int.truncate(x.lo)
+    if x.hi != v >> 63 {
+        return Error(Overflow)
+    }
+    Ok(v)
+}
+
+pub fn to_u64(x: I128) -> Result[u64, intx.Error] noalloc {
+    if x.hi != 0 {
+        return Error(Overflow)
+    }
+    Ok(x.lo)
+}
+
+fn bits(x: I128) -> u128.U128 noalloc {
+    u128.U128(hi: int.truncate(x.hi), lo: x.lo)
+}
+
+fn signed(x: u128.U128) -> I128 noalloc {
+    I128(hi: int.truncate(x.hi), lo: x.lo)
+}
+
+pub fn from_u128(x: u128.U128) -> Result[I128, intx.Error] noalloc {
+    if x > bits(MAX) {
+        return Error(Overflow)
+    }
+    Ok(signed(x))
+}
+
+pub fn to_u128(x: I128) -> Result[u128.U128, intx.Error] noalloc {
+    if is_negative(x) {
+        return Error(Overflow)
+    }
+    Ok(bits(x))
+}
+
+pub fn from_u256(x: u256.U256) -> Result[I128, intx.Error] noalloc {
+    from_u128(u256.to_u128(x)?)
+}
+
+pub fn to_u256(x: I128) -> Result[u256.U256, intx.Error] noalloc {
+    Ok(u256.from_u128(to_u128(x)?))
+}
+
+pub fn from_le_bytes(b: Inline[u8, 16]) -> I128 noalloc {
+    signed(u128.from_le_bytes(b))
+}
+
+pub fn from_be_bytes(b: Inline[u8, 16]) -> I128 noalloc {
+    signed(u128.from_be_bytes(b))
+}
+
+pub fn to_le_bytes(x: I128) -> Inline[u8, 16] noalloc {
+    u128.to_le_bytes(bits(x))
+}
+
+pub fn to_be_bytes(x: I128) -> Inline[u8, 16] noalloc {
+    u128.to_be_bytes(bits(x))
+}
+
+pub fn is_zero(x: I128) -> bool noalloc {
+    x == ZERO
+}
+
+pub fn is_negative(x: I128) -> bool noalloc {
+    x.hi < 0
+}
+
+pub fn leading_zeros(x: I128) -> u32 noalloc {
+    u128.leading_zeros(bits(x))
+}
+
+pub fn trailing_zeros(x: I128) -> u32 noalloc {
+    u128.trailing_zeros(bits(x))
+}
+
+pub fn bit_len(x: I128) -> u32 noalloc {
+    u128.bit_len(bits(x))
+}
+
+pub fn bit_and(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.bit_and(bits(a), bits(b)))
+}
+
+pub fn bit_or(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.bit_or(bits(a), bits(b)))
+}
+
+pub fn bit_xor(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.bit_xor(bits(a), bits(b)))
+}
+
+pub fn bit_not(x: I128) -> I128 noalloc {
+    signed(u128.bit_not(bits(x)))
+}
+
+pub fn shl(x: I128, count: u32) -> I128 noalloc {
+    signed(u128.shl(bits(x), count))
+}
+
+/// Arithmetic shift. Counts of 128 and above leave just the sign extension.
+pub fn shr(x: I128, count: u32) -> I128 noalloc {
+    if is_negative(x) {
+        bit_not(signed(u128.shr(bits(bit_not(x)), count)))
+    } else {
+        signed(u128.shr(bits(x), count))
+    }
+}
+
+pub fn wrapping_neg(x: I128) -> I128 noalloc {
+    signed(u128.wrapping_sub(u128.ZERO, bits(x)))
+}
+
+pub fn checked_neg(x: I128) -> Result[I128, intx.Error] noalloc {
+    if x == MIN {
+        Error(Overflow)
+    } else {
+        Ok(wrapping_neg(x))
+    }
+}
+
+pub fn saturating_neg(x: I128) -> I128 noalloc {
+    if x == MIN {
+        MAX
+    } else {
+        wrapping_neg(x)
+    }
+}
+
+pub fn wrapping_abs(x: I128) -> I128 noalloc {
+    if is_negative(x) {
+        wrapping_neg(x)
+    } else {
+        x
+    }
+}
+
+pub fn checked_abs(x: I128) -> Result[I128, intx.Error] noalloc {
+    if is_negative(x) {
+        checked_neg(x)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn saturating_abs(x: I128) -> I128 noalloc {
+    if is_negative(x) {
+        saturating_neg(x)
+    } else {
+        x
+    }
+}
+
+pub fn unsigned_abs(x: I128) -> u128.U128 noalloc {
+    bits(wrapping_abs(x))
+}
+
+fn with_sign(mag: u128.U128, negative: bool) -> Result[I128, intx.Error] noalloc {
+    if !negative {
+        return from_u128(mag)
+    }
+    if mag > bits(MIN) {
+        return Error(Overflow)
+    }
+    Ok(wrapping_neg(signed(mag)))
+}
+
+pub fn parse(s: String) -> Result[I128, intx.Error] noalloc {
+    if string.starts_with(s, "-") {
+        return with_sign(u128.parse(string.slice(s, 1, string.byte_len(s)))?, true)
+    }
+    from_u128(u128.parse(s)?)
+}
+
+pub fn parse_hex(s: String) -> Result[I128, intx.Error] noalloc {
+    if string.starts_with(s, "-") {
+        return with_sign(u128.parse_hex(string.slice(s, 1, string.byte_len(s)))?, true)
+    }
+    from_u128(u128.parse_hex(s)?)
+}
+
+fn prefix(x: I128, take mag: String) -> String {
+    if !is_negative(x) {
+        return take mag
+    }
+    let mut s = string.with_capacity(string.byte_len(mag) + 1)
+    string.push(mut s, "-")
+    string.push(mut s, mag)
+    s
+}
+
+pub fn to_decimal(x: I128) -> String {
+    prefix(x, u128.to_decimal(unsigned_abs(x)))
+}
+
+pub fn to_hex(x: I128) -> String {
+    prefix(x, u128.to_hex(unsigned_abs(x)))
+}
+
+pub fn wrapping_add(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.wrapping_add(bits(a), bits(b)))
+}
+
+pub fn wrapping_sub(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.wrapping_sub(bits(a), bits(b)))
+}
+
+pub fn wrapping_mul(a: I128, b: I128) -> I128 noalloc {
+    signed(u128.wrapping_mul(bits(a), bits(b)))
+}
+
+pub fn checked_add(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
+    let sum = wrapping_add(a, b)
+    if is_negative(a) == is_negative(b) && is_negative(a) != is_negative(sum) {
+        return Error(Overflow)
+    }
+    Ok(sum)
+}
+
+pub fn checked_sub(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
+    let diff = wrapping_sub(a, b)
+    if is_negative(a) != is_negative(b) && is_negative(a) != is_negative(diff) {
+        return Error(Overflow)
+    }
+    Ok(diff)
+}
+
+pub fn checked_mul(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
+    with_sign(u128.checked_mul(unsigned_abs(a), unsigned_abs(b))?, is_negative(a) != is_negative(b))
+}
+
+fn clamp(value: Result[I128, intx.Error], negative: bool) -> I128 noalloc {
+    if let Ok(v) = value {
+        return v
+    }
+    if negative {
+        MIN
+    } else {
+        MAX
+    }
+}
+
+pub fn saturating_add(a: I128, b: I128) -> I128 noalloc {
+    clamp(checked_add(a, b), is_negative(a))
+}
+
+pub fn saturating_sub(a: I128, b: I128) -> I128 noalloc {
+    clamp(checked_sub(a, b), is_negative(a))
+}
+
+pub fn saturating_mul(a: I128, b: I128) -> I128 noalloc {
+    clamp(checked_mul(a, b), is_negative(a) != is_negative(b))
+}
+
+/// Truncate toward zero. A nonzero remainder has the dividend's sign.
+/// Both outputs are refused for MIN divided by -1.
+pub fn div_rem(a: I128, b: I128) -> Result[(I128, I128), intx.Error] noalloc {
+    let (q, r) = u128.div_rem(unsigned_abs(a), unsigned_abs(b))?
+    let quotient = with_sign(q, is_negative(a) != is_negative(b))?
+    Ok((quotient, with_sign(r, is_negative(a))?))
+}
+
+pub fn checked_div(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
+    let (q, _) = div_rem(a, b)?
+    Ok(q)
+}
+
+pub fn checked_rem(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
+    let (_, r) = div_rem(a, b)?
+    Ok(r)
+}
+
+/// Round a signed product ratio. HalfUp breaks ties away from zero.
+pub fn mul_div(a: I128, b: I128, d: I128, mode: intx.Rounding) -> Result[I128, intx.Error] noalloc {
+    let negative = (is_negative(a) != is_negative(b)) != is_negative(d)
+    let rounding: intx.Rounding = if negative {
+        match mode {
+            Floor => Ceil,
+            Ceil => Floor,
+            _ => mode
+        }
+    } else {
+        mode
+    }
+    let mag = u128.mul_div(unsigned_abs(a), unsigned_abs(b), unsigned_abs(d), rounding)?
+    with_sign(mag, negative)
+}

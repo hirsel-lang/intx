@@ -9,6 +9,7 @@ pkg_v1.Package(
         ("src/limbs.hirsel", "limbs"),
         ("src/u128.hirsel", "u128"),
         ("src/u256.hirsel", "u256"),
+        ("src/i128.hirsel", "i128"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
