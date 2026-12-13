@@ -1,0 +1,286 @@
+// Little-endian scratch space. Inputs have two or four active limbs.
+// The ninth limb receives the carry when normalizing an eight-limb dividend.
+pkg type Words {
+    w: Inline[u64, 4]
+}
+
+pkg type Product {
+    w: Inline[u64, 9]
+}
+
+const ZERO: Words = Words(w: [0; 4])
+
+const EMPTY: Product = Product(w: [0; 9])
+
+pkg fn extend(a: Words) -> Product noalloc {
+    let mut p = EMPTY
+    for i in 0u64 .. 4 {
+        p.w[i] = a.w[i]
+    }
+    p
+}
+
+// x*y + addend + carry <= (2^64 - 1)^2 + 2*(2^64 - 1) = 2^128 - 1.
+fn mac(x: u64, y: u64, addend: u64, carry: u64) -> (u64, u64) noalloc {
+    let (hi, lo) = int.mul_wide(x, y)
+    let (a, c) = int.add_carry(lo, addend, false)
+    let (b, d) = int.add_carry(a, carry, false)
+    let (upper, _) = int.add_carry(hi, 0, c)
+    let (high, _) = int.add_carry(upper, 0, d)
+    (b, high)
+}
+
+pkg fn product(a: Words, b: Words, n: u64) -> Product noalloc {
+    let mut p = EMPTY
+    for i in 0u64 .. n {
+        let mut carry = 0u64
+        for j in 0u64 .. n {
+            let (low, high) = mac(a.w[i], b.w[j], p.w[i + j], carry)
+            p.w[i + j] = low
+            carry = high
+        }
+        p.w[i + n] = carry
+    }
+    p
+}
+
+pkg fn split(p: Product, n: u64) -> (Words, bool) noalloc {
+    let mut low = ZERO
+    let mut excess = 0u64
+    for i in 0u64 .. n {
+        low.w[i] = p.w[i]
+        excess |= p.w[n + i]
+    }
+    (low, excess != 0)
+}
+
+fn length(a: Words) -> u64 noalloc {
+    let mut n = 4u64
+    while n > 0 && a.w[n - 1] == 0 {
+        n -= 1
+    }
+    n
+}
+
+// The incoming remainder is always smaller than the nonzero divisor.
+fn divide_word(mut u: Product, m: u64, d: u64) -> u64 noalloc {
+    let mut r = 0u64
+    for k in 0u64 .. m {
+        let i = m - 1 - k
+        let (q, rem) = option.unwrap(int.div_wide(r, u.w[i], d))
+        u.w[i] = q
+        r = rem
+    }
+    r
+}
+
+// Normalized long division (Algorithm D). The leading pair gives an upper
+// bound at most two too high. Subtract the entire trial product and correct
+// a negative residual directly, including errors below the second limb.
+fn digit(mut u: Product, j: u64, v: Words, n: u64) -> u64 noalloc {
+    let top = v.w[n - 1]
+    let mut q = if u.w[j + n] == top {
+        int.U64_MAX
+    } else {
+        let (trial, _) = option.unwrap(int.div_wide(u.w[j + n], u.w[j + n - 1], top))
+        trial
+    }
+    let mut carry = 0u64
+    let mut borrow = false
+    for i in 0u64 .. n {
+        let (low, high) = mac(q, v.w[i], 0, carry)
+        let (diff, next) = int.sub_borrow(u.w[j + i], low, borrow)
+        u.w[j + i] = diff
+        carry = high
+        borrow = next
+    }
+    let (high, negative) = int.sub_borrow(u.w[j + n], carry, borrow)
+    u.w[j + n] = high
+    let mut short = negative
+    while short {
+        q -= 1
+        let mut c = false
+        for i in 0u64 .. n {
+            let (sum, next) = int.add_carry(u.w[j + i], v.w[i], c)
+            u.w[j + i] = sum
+            c = next
+        }
+        let (sum, crossed) = int.add_carry(u.w[j + n], 0, c)
+        u.w[j + n] = sum
+        short = !crossed
+    }
+    q
+}
+
+pkg fn divide(p: Product, d: Words, width: u64) -> Result[(Words, Words), intx.Error] noalloc {
+    let n = length(d)
+    if n == 0 {
+        return Error(DivisionByZero)
+    }
+    let mut u = p
+    let mut m = width * 2
+    while m > 0 && u.w[m - 1] == 0 {
+        m -= 1
+    }
+    if m < n {
+        let (low, _) = split(p, width)
+        return Ok((ZERO, low))
+    }
+    if m > n + width {
+        return Error(Overflow)
+    }
+    let mut r = ZERO
+    if n == 1 {
+        r.w[0] = divide_word(mut u, m, d.w[0])
+        let (q, overflow) = split(u, width)
+        if overflow {
+            return Error(Overflow)
+        }
+        return Ok((q, r))
+    }
+    let mut v = d
+    let shift: u64 = int.widen(int.leading_zeros(v.w[n - 1]))
+    if shift != 0 {
+        let mut carry = 0u64
+        for i in 0u64 .. n {
+            let word = v.w[i]
+            v.w[i] = (word << shift) | carry
+            carry = word >> (64 - shift)
+        }
+        carry = 0
+        for i in 0u64 .. m {
+            let word = u.w[i]
+            u.w[i] = (word << shift) | carry
+            carry = word >> (64 - shift)
+        }
+        u.w[m] = carry
+    }
+    let mut q = ZERO
+    for k in 0u64 .. m - n + 1 {
+        let j = m - n - k
+        let next = digit(mut u, j, v, n)
+        if j < width {
+            q.w[j] = next
+        } else if next != 0 {
+            return Error(Overflow)
+        }
+    }
+    for i in 0u64 .. n {
+        r.w[i] = u.w[i] >> shift
+        if shift != 0 {
+            r.w[i] |= u.w[i + 1] << (64 - shift)
+        }
+    }
+    Ok((q, r))
+}
+
+// Compare 2*r to d without losing a carry at the top of the type.
+fn round_up(mode: intx.Rounding, odd: bool, r: Words, d: Words) -> bool noalloc {
+    if mode == Floor || length(r) == 0 {
+        return false
+    }
+    if mode == Ceil || r.w[3] >> 63 != 0 {
+        return true
+    }
+    for k in 0u64 .. 4 {
+        let i = 3 - k
+        let mut twice = r.w[i] << 1
+        if i > 0 {
+            twice |= r.w[i - 1] >> 63
+        }
+        if twice != d.w[i] {
+            return twice > d.w[i]
+        }
+    }
+    mode == HalfUp || odd
+}
+
+pkg fn mul_div(
+    a: Words,
+    b: Words,
+    d: Words,
+    n: u64,
+    mode: intx.Rounding,
+) -> Result[Words, intx.Error] noalloc {
+    let (base, r) = divide(product(a, b, n), d, n)?
+    if !round_up(mode, (base.w[0] & 1) != 0, r, d) {
+        return Ok(base)
+    }
+    let mut q = base
+    for i in 0u64 .. n {
+        let (word, carry) = int.add_carry(q.w[i], 1, false)
+        q.w[i] = word
+        if !carry {
+            return Ok(q)
+        }
+    }
+    Error(Overflow)
+}
+
+pkg fn parse(s: String, radix: u32, n: u64) -> Result[Words, intx.Error] noalloc {
+    if string.byte_len(s) == 0 {
+        return Error(Invalid)
+    }
+    let mut a = ZERO
+    for b in string.as_bytes(s) {
+        let Some(d) = int.ascii_digit(b, radix) else {
+            return Error(Invalid)
+        }
+        let mut carry: u64 = int.widen(d)
+        for i in 0u64 .. n {
+            let (low, high) = mac(a.w[i], int.widen(radix), 0, carry)
+            a.w[i] = low
+            carry = high
+        }
+        if carry != 0 {
+            return Error(Overflow)
+        }
+    }
+    Ok(a)
+}
+
+pkg fn decimal(a: Words) -> String {
+    let mut p = extend(a)
+    let mut chunks: Inline[u64, 5] = [0; 5]
+    let mut count = 0u64
+    let mut m = length(a)
+    while m > 0 {
+        chunks[count] = divide_word(mut p, m, 10000000000000000000)
+        count += 1
+        while m > 0 && p.w[m - 1] == 0 {
+            m -= 1
+        }
+    }
+    if count == 0 {
+        return "0"
+    }
+    let mut out = string.with_capacity(19 * count)
+    while count > 0 {
+        count -= 1
+        let width: u64 = if string.byte_len(out) == 0 {
+            0
+        } else {
+            19
+        }
+        string.push_uint(mut out, chunks[count], 10, width, '0')
+    }
+    out
+}
+
+pkg fn hex(a: Words) -> String {
+    let mut n = length(a)
+    if n == 0 {
+        return "0"
+    }
+    let mut out = string.with_capacity(16 * n)
+    while n > 0 {
+        n -= 1
+        let width: u64 = if string.byte_len(out) == 0 {
+            0
+        } else {
+            16
+        }
+        string.push_uint(mut out, a.w[n], 16, width, '0')
+    }
+    out
+}

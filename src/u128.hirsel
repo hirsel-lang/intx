@@ -1,0 +1,264 @@
+/// Unsigned 128-bit integer, most significant half first for numeric ordering.
+pub type U128: ordered + key + send + codec {
+    hi: u64,
+    lo: u64
+}
+
+pub const ZERO: U128 = U128(hi: 0, lo: 0)
+
+pub const ONE: U128 = U128(hi: 0, lo: 1)
+
+pub const MAX: U128 = U128(hi: int.U64_MAX, lo: int.U64_MAX)
+
+fn words(x: U128) -> limbs.Words noalloc {
+    limbs.Words(w: [x.lo, x.hi, 0, 0])
+}
+
+fn pack(a: limbs.Words) -> U128 noalloc {
+    U128(hi: a.w[1], lo: a.w[0])
+}
+
+pub fn from_u64(x: u64) -> U128 noalloc {
+    U128(hi: 0, lo: x)
+}
+
+pub fn from_i64(x: i64) -> Result[U128, intx.Error] noalloc {
+    if x < 0 {
+        return Error(Overflow)
+    }
+    Ok(from_u64(int.narrow(x)))
+}
+
+pub fn to_u64(x: U128) -> Result[u64, intx.Error] noalloc {
+    if x.hi != 0 {
+        return Error(Overflow)
+    }
+    Ok(x.lo)
+}
+
+pub fn to_i64(x: U128) -> Result[i64, intx.Error] noalloc {
+    let lo = to_u64(x)?
+    let narrowed: Option[i64] = int.try_narrow(lo)
+    let Some(value) = narrowed else {
+        return Error(Overflow)
+    }
+    Ok(value)
+}
+
+pub fn to_le_bytes(x: U128) -> Inline[u8, 16] noalloc {
+    let mut out: Inline[u8, 16] = [0; 16]
+    inline.set_word_le(mut out, 0, x.lo)
+    inline.set_word_le(mut out, 8, x.hi)
+    out
+}
+
+pub fn from_le_bytes(b: Inline[u8, 16]) -> U128 noalloc {
+    let mut x = ZERO
+    x.lo = inline.word_le(b, 0)
+    x.hi = inline.word_le(b, 8)
+    x
+}
+
+pub fn to_be_bytes(x: U128) -> Inline[u8, 16] noalloc {
+    let mut out: Inline[u8, 16] = [0; 16]
+    inline.set_word_be(mut out, 0, x.hi)
+    inline.set_word_be(mut out, 8, x.lo)
+    out
+}
+
+pub fn from_be_bytes(b: Inline[u8, 16]) -> U128 noalloc {
+    let mut x = ZERO
+    x.hi = inline.word_be(b, 0)
+    x.lo = inline.word_be(b, 8)
+    x
+}
+
+pub fn parse(s: String) -> Result[U128, intx.Error] noalloc {
+    Ok(pack(limbs.parse(s, 10, 2)?))
+}
+
+pub fn parse_hex(s: String) -> Result[U128, intx.Error] noalloc {
+    Ok(pack(limbs.parse(s, 16, 2)?))
+}
+
+pub fn to_decimal(x: U128) -> String {
+    limbs.decimal(words(x))
+}
+
+pub fn to_hex(x: U128) -> String {
+    limbs.hex(words(x))
+}
+
+pub fn is_zero(x: U128) -> bool noalloc {
+    x == ZERO
+}
+
+pub fn leading_zeros(x: U128) -> u32 noalloc {
+    if x.hi == 0 {
+        64 + int.leading_zeros(x.lo)
+    } else {
+        int.leading_zeros(x.hi)
+    }
+}
+
+pub fn trailing_zeros(x: U128) -> u32 noalloc {
+    if x.lo == 0 {
+        64 + int.trailing_zeros(x.hi)
+    } else {
+        int.trailing_zeros(x.lo)
+    }
+}
+
+pub fn bit_len(x: U128) -> u32 noalloc {
+    128 - leading_zeros(x)
+}
+
+pub fn bit_and(x: U128, y: U128) -> U128 noalloc {
+    U128(hi: x.hi & y.hi, lo: x.lo & y.lo)
+}
+
+pub fn bit_or(x: U128, y: U128) -> U128 noalloc {
+    U128(hi: x.hi | y.hi, lo: x.lo | y.lo)
+}
+
+pub fn bit_xor(x: U128, y: U128) -> U128 noalloc {
+    U128(hi: x.hi ^ y.hi, lo: x.lo ^ y.lo)
+}
+
+pub fn bit_not(x: U128) -> U128 noalloc {
+    U128(hi: ~x.hi, lo: ~x.lo)
+}
+
+pub fn shl(x: U128, count: u32) -> U128 noalloc {
+    if count >= 128 {
+        return ZERO
+    }
+    if count == 0 {
+        return x
+    }
+    let k: u64 = int.widen(count)
+    if k >= 64 {
+        return U128(hi: x.lo << (k - 64), lo: 0)
+    }
+    U128(hi: (x.hi << k) | (x.lo >> (64 - k)), lo: x.lo << k)
+}
+
+pub fn shr(x: U128, count: u32) -> U128 noalloc {
+    if count >= 128 {
+        return ZERO
+    }
+    if count == 0 {
+        return x
+    }
+    let k: u64 = int.widen(count)
+    if k >= 64 {
+        return U128(lo: x.hi >> (k - 64), hi: 0)
+    }
+    U128(lo: (x.lo >> k) | (x.hi << (64 - k)), hi: x.hi >> k)
+}
+
+pkg fn add_carry(a: U128, b: U128, carry: bool) -> (U128, bool) noalloc {
+    let (lo, next) = int.add_carry(a.lo, b.lo, carry)
+    let (hi, out) = int.add_carry(a.hi, b.hi, next)
+    (U128(hi: hi, lo: lo), out)
+}
+
+pub fn checked_add(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
+    let (x, overflow) = add_carry(a, b, false)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_add(a: U128, b: U128) -> U128 noalloc {
+    let (x, _) = add_carry(a, b, false)
+    x
+}
+
+pub fn saturating_add(a: U128, b: U128) -> U128 noalloc {
+    let (x, overflow) = add_carry(a, b, false)
+    if overflow {
+        MAX
+    } else {
+        x
+    }
+}
+
+pkg fn sub_borrow(a: U128, b: U128, borrow: bool) -> (U128, bool) noalloc {
+    let (lo, next) = int.sub_borrow(a.lo, b.lo, borrow)
+    let (hi, out) = int.sub_borrow(a.hi, b.hi, next)
+    (U128(hi: hi, lo: lo), out)
+}
+
+pub fn checked_sub(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
+    let (x, overflow) = sub_borrow(a, b, false)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_sub(a: U128, b: U128) -> U128 noalloc {
+    let (x, _) = sub_borrow(a, b, false)
+    x
+}
+
+pub fn saturating_sub(a: U128, b: U128) -> U128 noalloc {
+    let (x, overflow) = sub_borrow(a, b, false)
+    if overflow {
+        ZERO
+    } else {
+        x
+    }
+}
+
+fn multiply(a: U128, b: U128) -> (U128, bool) noalloc {
+    let (low, overflow) = limbs.split(limbs.product(words(a), words(b), 2), 2)
+    (pack(low), overflow)
+}
+
+pub fn checked_mul(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
+    let (x, overflow) = multiply(a, b)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_mul(a: U128, b: U128) -> U128 noalloc {
+    let (x, _) = multiply(a, b)
+    x
+}
+
+pub fn saturating_mul(a: U128, b: U128) -> U128 noalloc {
+    let (x, overflow) = multiply(a, b)
+    if overflow {
+        MAX
+    } else {
+        x
+    }
+}
+
+pub fn div_rem(a: U128, b: U128) -> Result[(U128, U128), intx.Error] noalloc {
+    let (q, r) = limbs.divide(limbs.extend(words(a)), words(b), 2)?
+    Ok((pack(q), pack(r)))
+}
+
+pub fn checked_div(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
+    let (q, _) = div_rem(a, b)?
+    Ok(q)
+}
+
+pub fn checked_rem(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
+    let (_, r) = div_rem(a, b)?
+    Ok(r)
+}
+
+/// Round the exact 256-bit product divided by d, checking only the final quotient.
+pub fn mul_div(a: U128, b: U128, d: U128, mode: intx.Rounding) -> Result[U128, intx.Error] noalloc {
+    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 2, mode)?))
+}

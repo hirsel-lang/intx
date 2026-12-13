@@ -1,0 +1,283 @@
+/// Unsigned 256-bit integer, most significant half first for numeric ordering.
+pub type U256: ordered + key + send + codec {
+    hi: u128.U128,
+    lo: u128.U128
+}
+
+pub const ZERO: U256 = U256(hi: u128.ZERO, lo: u128.ZERO)
+
+pub const ONE: U256 = U256(hi: u128.ZERO, lo: u128.ONE)
+
+pub const MAX: U256 = U256(hi: u128.MAX, lo: u128.MAX)
+
+fn words(x: U256) -> limbs.Words noalloc {
+    limbs.Words(w: [x.lo.lo, x.lo.hi, x.hi.lo, x.hi.hi])
+}
+
+fn pack(a: limbs.Words) -> U256 noalloc {
+    U256(hi: u128.U128(hi: a.w[3], lo: a.w[2]), lo: u128.U128(hi: a.w[1], lo: a.w[0]))
+}
+
+pub fn from_u64(x: u64) -> U256 noalloc {
+    U256(hi: u128.ZERO, lo: u128.from_u64(x))
+}
+
+pub fn from_i64(x: i64) -> Result[U256, intx.Error] noalloc {
+    if x < 0 {
+        return Error(Overflow)
+    }
+    Ok(from_u64(int.narrow(x)))
+}
+
+pub fn to_u64(x: U256) -> Result[u64, intx.Error] noalloc {
+    if x.hi != u128.ZERO {
+        return Error(Overflow)
+    }
+    u128.to_u64(x.lo)
+}
+
+pub fn to_i64(x: U256) -> Result[i64, intx.Error] noalloc {
+    let lo = to_u64(x)?
+    let narrowed: Option[i64] = int.try_narrow(lo)
+    let Some(value) = narrowed else {
+        return Error(Overflow)
+    }
+    Ok(value)
+}
+
+pub fn from_u128(x: u128.U128) -> U256 noalloc {
+    U256(hi: u128.ZERO, lo: x)
+}
+
+pub fn to_u128(x: U256) -> Result[u128.U128, intx.Error] noalloc {
+    if x.hi != u128.ZERO {
+        return Error(Overflow)
+    }
+    Ok(x.lo)
+}
+
+pub fn to_le_bytes(x: U256) -> Inline[u8, 32] noalloc {
+    let mut out: Inline[u8, 32] = [0; 32]
+    inline.set_word_le(mut out, 0, x.lo.lo)
+    inline.set_word_le(mut out, 8, x.lo.hi)
+    inline.set_word_le(mut out, 16, x.hi.lo)
+    inline.set_word_le(mut out, 24, x.hi.hi)
+    out
+}
+
+pub fn from_le_bytes(b: Inline[u8, 32]) -> U256 noalloc {
+    let mut x = ZERO
+    x.lo.lo = inline.word_le(b, 0)
+    x.lo.hi = inline.word_le(b, 8)
+    x.hi.lo = inline.word_le(b, 16)
+    x.hi.hi = inline.word_le(b, 24)
+    x
+}
+
+pub fn to_be_bytes(x: U256) -> Inline[u8, 32] noalloc {
+    let mut out: Inline[u8, 32] = [0; 32]
+    inline.set_word_be(mut out, 0, x.hi.hi)
+    inline.set_word_be(mut out, 8, x.hi.lo)
+    inline.set_word_be(mut out, 16, x.lo.hi)
+    inline.set_word_be(mut out, 24, x.lo.lo)
+    out
+}
+
+pub fn from_be_bytes(b: Inline[u8, 32]) -> U256 noalloc {
+    let mut x = ZERO
+    x.hi.hi = inline.word_be(b, 0)
+    x.hi.lo = inline.word_be(b, 8)
+    x.lo.hi = inline.word_be(b, 16)
+    x.lo.lo = inline.word_be(b, 24)
+    x
+}
+
+pub fn parse(s: String) -> Result[U256, intx.Error] noalloc {
+    Ok(pack(limbs.parse(s, 10, 4)?))
+}
+
+pub fn parse_hex(s: String) -> Result[U256, intx.Error] noalloc {
+    Ok(pack(limbs.parse(s, 16, 4)?))
+}
+
+pub fn to_decimal(x: U256) -> String {
+    limbs.decimal(words(x))
+}
+
+pub fn to_hex(x: U256) -> String {
+    limbs.hex(words(x))
+}
+
+pub fn is_zero(x: U256) -> bool noalloc {
+    x == ZERO
+}
+
+pub fn leading_zeros(x: U256) -> u32 noalloc {
+    if x.hi == u128.ZERO {
+        128 + u128.leading_zeros(x.lo)
+    } else {
+        u128.leading_zeros(x.hi)
+    }
+}
+
+pub fn trailing_zeros(x: U256) -> u32 noalloc {
+    if x.lo == u128.ZERO {
+        128 + u128.trailing_zeros(x.hi)
+    } else {
+        u128.trailing_zeros(x.lo)
+    }
+}
+
+pub fn bit_len(x: U256) -> u32 noalloc {
+    256 - leading_zeros(x)
+}
+
+pub fn bit_and(x: U256, y: U256) -> U256 noalloc {
+    U256(hi: u128.bit_and(x.hi, y.hi), lo: u128.bit_and(x.lo, y.lo))
+}
+
+pub fn bit_or(x: U256, y: U256) -> U256 noalloc {
+    U256(hi: u128.bit_or(x.hi, y.hi), lo: u128.bit_or(x.lo, y.lo))
+}
+
+pub fn bit_xor(x: U256, y: U256) -> U256 noalloc {
+    U256(hi: u128.bit_xor(x.hi, y.hi), lo: u128.bit_xor(x.lo, y.lo))
+}
+
+pub fn bit_not(x: U256) -> U256 noalloc {
+    U256(hi: u128.bit_not(x.hi), lo: u128.bit_not(x.lo))
+}
+
+pub fn shl(x: U256, count: u32) -> U256 noalloc {
+    if count >= 256 {
+        return ZERO
+    }
+    if count == 0 {
+        return x
+    }
+    let k = count
+    if k >= 128 {
+        return U256(hi: u128.shl(x.lo, k - 128), lo: u128.ZERO)
+    }
+    U256(hi: u128.bit_or(u128.shl(x.hi, k), u128.shr(x.lo, 128 - k)), lo: u128.shl(x.lo, k))
+}
+
+pub fn shr(x: U256, count: u32) -> U256 noalloc {
+    if count >= 256 {
+        return ZERO
+    }
+    if count == 0 {
+        return x
+    }
+    let k = count
+    if k >= 128 {
+        return U256(lo: u128.shr(x.hi, k - 128), hi: u128.ZERO)
+    }
+    U256(lo: u128.bit_or(u128.shr(x.lo, k), u128.shl(x.hi, 128 - k)), hi: u128.shr(x.hi, k))
+}
+
+fn add_carry(a: U256, b: U256, carry: bool) -> (U256, bool) noalloc {
+    let (lo, next) = u128.add_carry(a.lo, b.lo, carry)
+    let (hi, out) = u128.add_carry(a.hi, b.hi, next)
+    (U256(hi: hi, lo: lo), out)
+}
+
+pub fn checked_add(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
+    let (x, overflow) = add_carry(a, b, false)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_add(a: U256, b: U256) -> U256 noalloc {
+    let (x, _) = add_carry(a, b, false)
+    x
+}
+
+pub fn saturating_add(a: U256, b: U256) -> U256 noalloc {
+    let (x, overflow) = add_carry(a, b, false)
+    if overflow {
+        MAX
+    } else {
+        x
+    }
+}
+
+fn sub_borrow(a: U256, b: U256, borrow: bool) -> (U256, bool) noalloc {
+    let (lo, next) = u128.sub_borrow(a.lo, b.lo, borrow)
+    let (hi, out) = u128.sub_borrow(a.hi, b.hi, next)
+    (U256(hi: hi, lo: lo), out)
+}
+
+pub fn checked_sub(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
+    let (x, overflow) = sub_borrow(a, b, false)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_sub(a: U256, b: U256) -> U256 noalloc {
+    let (x, _) = sub_borrow(a, b, false)
+    x
+}
+
+pub fn saturating_sub(a: U256, b: U256) -> U256 noalloc {
+    let (x, overflow) = sub_borrow(a, b, false)
+    if overflow {
+        ZERO
+    } else {
+        x
+    }
+}
+
+fn multiply(a: U256, b: U256) -> (U256, bool) noalloc {
+    let (low, overflow) = limbs.split(limbs.product(words(a), words(b), 4), 4)
+    (pack(low), overflow)
+}
+
+pub fn checked_mul(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
+    let (x, overflow) = multiply(a, b)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(x)
+    }
+}
+
+pub fn wrapping_mul(a: U256, b: U256) -> U256 noalloc {
+    let (x, _) = multiply(a, b)
+    x
+}
+
+pub fn saturating_mul(a: U256, b: U256) -> U256 noalloc {
+    let (x, overflow) = multiply(a, b)
+    if overflow {
+        MAX
+    } else {
+        x
+    }
+}
+
+pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
+    let (q, r) = limbs.divide(limbs.extend(words(a)), words(b), 4)?
+    Ok((pack(q), pack(r)))
+}
+
+pub fn checked_div(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
+    let (q, _) = div_rem(a, b)?
+    Ok(q)
+}
+
+pub fn checked_rem(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
+    let (_, r) = div_rem(a, b)?
+    Ok(r)
+}
+
+/// Round the exact 512-bit product divided by d, checking only the final quotient.
+pub fn mul_div(a: U256, b: U256, d: U256, mode: intx.Rounding) -> Result[U256, intx.Error] noalloc {
+    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 4, mode)?))
+}

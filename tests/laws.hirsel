@@ -1,0 +1,132 @@
+@test
+fn unsigned_extremes() {
+    assert(u128.checked_add(u128.MAX, u128.ONE) == Error(Overflow))
+    assert(u128.wrapping_add(u128.MAX, u128.ONE) == u128.ZERO)
+    assert(u128.saturating_sub(u128.ZERO, u128.ONE) == u128.ZERO)
+    assert(u256.wrapping_mul(u256.MAX, u256.MAX) == u256.ONE)
+    assert(u256.checked_mul(u256.MAX, u256.MAX) == Error(Overflow))
+    assert(u256.saturating_mul(u256.MAX, u256.MAX) == u256.MAX)
+    assert(u256.div_rem(u256.ONE, u256.ZERO) == Error(DivisionByZero))
+}
+
+@test
+fn full_products() {
+    assert(u128.mul_div(u128.MAX, u128.MAX, u128.MAX, Ceil) == Ok(u128.MAX))
+    assert(u256.mul_div(u256.MAX, u256.MAX, u256.MAX, HalfUp) == Ok(u256.MAX))
+    assert(u256.mul_div(u256.MAX, u256.MAX, u256.ONE, Floor) == Error(Overflow))
+    assert(u128.mul_div(u128.MAX, u128.MAX, u128.ZERO, Floor) == Error(DivisionByZero))
+}
+
+@test
+fn quotient_correction() {
+    // The top pair overestimates the low quotient digit by two.
+    let d = result.unwrap(u256.parse_hex("8000000000000000ffffffffffffffff"))
+    let a = result.unwrap(u256.parse_hex("7ffffffffffffffffffffffffffffffd0000000000000001"))
+    let r = result.unwrap(u256.parse_hex("8000000000000000fffffffffffffffe"))
+    assert(u256.div_rem(a, d) == Ok((u256.from_u64(0xfffffffffffffffd), r)))
+    // Equal leading pairs. Only the third limb exposes the overestimate.
+    let v = result.unwrap(u256.parse_hex("8000000000000000000000000000007b0000000000000027"))
+    let u = result.unwrap(u256.parse_hex("1000000000000000000000000000000f6000000000000004d"))
+    let residual = result.unwrap(u256.parse_hex("8000000000000000000000000000007b0000000000000026"))
+    assert(u256.div_rem(u, v) == Ok((u256.ONE, residual)))
+}
+
+@test
+fn rounding_at_the_limit() {
+    // (M-1)^2 = M*(M-2) + 1
+    let a = u128.wrapping_sub(u128.MAX, u128.ONE)
+    let d = u128.wrapping_sub(a, u128.ONE)
+    assert(u128.mul_div(a, a, d, Floor) == Ok(u128.MAX))
+    assert(u128.mul_div(a, a, d, Ceil) == Error(Overflow))
+    let x = u256.wrapping_sub(u256.MAX, u256.ONE)
+    let y = u256.wrapping_sub(x, u256.ONE)
+    assert(u256.mul_div(x, x, y, HalfEven) == Ok(u256.MAX))
+    assert(u256.mul_div(x, x, y, Ceil) == Error(Overflow))
+}
+
+@test
+fn across_limbs() {
+    let high = u128.U128(hi: 1, lo: 0)
+    assert(u128.checked_add(u128.from_u64(int.U64_MAX), u128.ONE) == Ok(high))
+    assert(u128.to_u64(high) == Error(Overflow))
+    assert(u128.to_i64(u128.from_u64(0x8000000000000000)) == Error(Overflow))
+    assert(u256.to_u128(u256.shl(u256.ONE, 128)) == Error(Overflow))
+    let top = u256.U256(hi: high, lo: u128.ZERO)
+    assert(u256.shr(top, 128) == u256.from_u128(high))
+    assert(u256.shl(u256.ONE, 192) == top)
+    assert(u256.trailing_zeros(top) == 192)
+    assert(u256.leading_zeros(top) == 63)
+    assert(u256.bit_len(top) == 193)
+    assert(u256.shl(u256.ONE, 256) == u256.ZERO)
+    assert(u256.shr(u256.MAX, 255) == u256.ONE)
+    assert(u256.shr(u256.MAX, 256) == u256.ZERO)
+    assert(u128.shl(u128.ONE, 64) == high)
+    assert(u128.shr(u128.MAX, 127) == u128.ONE)
+    assert(u128.shl(u128.MAX, 128) == u128.ZERO)
+}
+
+@test
+fn unsigned_notation() {
+    let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    assert(u256.to_decimal(u256.MAX) == max)
+    assert(u256.parse(max) == Ok(u256.MAX))
+    assert(
+        u256.parse("115792089237316195423570985008687907853269984665640564039457584007913129639936")
+            == Error(Overflow),
+    )
+    assert(u128.parse("340282366920938463463374607431768211456") == Error(Overflow))
+    assert(u128.parse("") == Error(Invalid))
+    assert(u256.parse("-1") == Error(Invalid))
+    assert(u256.parse_hex("0x01") == Error(Invalid))
+    let x = u128.U128(hi: 0x123456789abcdef0, lo: 0x0123456789abcdef)
+    let be: Inline[
+        u8,
+        16,
+    ] = [
+        0x12,
+        0x34,
+        0x56,
+        0x78,
+        0x9a,
+        0xbc,
+        0xde,
+        0xf0,
+        1,
+        0x23,
+        0x45,
+        0x67,
+        0x89,
+        0xab,
+        0xcd,
+        0xef,
+    ]
+    let le: Inline[
+        u8,
+        16,
+    ] = [
+        0xef,
+        0xcd,
+        0xab,
+        0x89,
+        0x67,
+        0x45,
+        0x23,
+        1,
+        0xf0,
+        0xde,
+        0xbc,
+        0x9a,
+        0x78,
+        0x56,
+        0x34,
+        0x12,
+    ]
+    assert(u128.from_be_bytes(be) == x)
+    assert(u128.from_le_bytes(le) == x)
+    let b = u128.to_be_bytes(x)
+    let l = u128.to_le_bytes(x)
+    assert(inline.as_list(b) == inline.as_list(be))
+    assert(inline.as_list(l) == inline.as_list(le))
+    assert(u128.to_hex(x) == "123456789abcdef00123456789abcdef")
+    assert(u128.parse_hex("123456789ABCDEF00123456789ABCDEF") == Ok(x))
+}

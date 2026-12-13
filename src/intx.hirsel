@@ -1,0 +1,3 @@
+pub type Error: key = Overflow | DivisionByZero | Invalid | Precision
+
+pub type Rounding: key = Floor | Ceil | HalfEven | HalfUp
