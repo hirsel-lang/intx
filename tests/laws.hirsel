@@ -181,3 +181,53 @@ fn signed_notation_and_range() {
     assert(i128.from_i64(int.I64_MIN) == i128.I128(hi: -1, lo: 0x8000000000000000))
     assert(i128.MIN < i128.from_i64(-1) && i128.from_i64(-1) < i128.ZERO)
 }
+
+@test
+fn fixed_scale_and_range() {
+    let smallest = fixed.from_raw(u128.ONE)
+    assert(fixed.parse("0.000000000000000001") == Ok(smallest))
+    assert(fixed.to_decimal(smallest) == "0.000000000000000001")
+    assert(fixed.to_decimal(fixed.MAX) == "340282366920938463463.374607431768211455")
+    assert(fixed.parse("340282366920938463463.374607431768211455") == Ok(fixed.MAX))
+    assert(fixed.parse("340282366920938463463.374607431768211456") == Error(Overflow))
+    assert(fixed.parse("0.0000000000000000001") == Error(Precision))
+    assert(fixed.parse("1.") == Error(Invalid))
+    assert(fixed.parse(".5") == Error(Invalid))
+    assert(fixed.parse("1.2.3") == Error(Invalid))
+    assert(fixed.parse("-1") == Error(Invalid))
+    assert(fixed.parse("1e3") == Error(Invalid))
+    assert(fixed.checked_add(fixed.MAX, smallest) == Error(Overflow))
+    assert(fixed.checked_sub(fixed.ZERO, smallest) == Error(Overflow))
+    assert(fixed.saturating_add(fixed.MAX, smallest) == fixed.MAX)
+    assert(fixed.saturating_sub(fixed.ZERO, smallest) == fixed.ZERO)
+    assert(fixed.to_u64(fixed.MAX, Floor) == Error(Overflow))
+    assert(fixed.from_u128(u128.MAX) == Error(Overflow))
+    assert(fixed.to_decimal(fixed.from_u64(int.U64_MAX)) == "18446744073709551615")
+}
+
+@test
+fn fixed_single_rounding() {
+    let unit = fixed.from_raw(u128.ONE)
+    let half = result.unwrap(fixed.parse("0.5"))
+    let two = fixed.from_u64(2)
+    assert(fixed.mul(unit, half, HalfEven) == Ok(fixed.ZERO))
+    assert(fixed.mul(unit, half, HalfUp) == Ok(unit))
+    assert(fixed.mul(unit, result.unwrap(fixed.checked_sub(half, unit)), HalfUp) == Ok(fixed.ZERO))
+    assert(fixed.mul(unit, result.unwrap(fixed.checked_add(half, unit)), HalfEven) == Ok(unit))
+    assert(fixed.div(unit, two, Floor) == Ok(fixed.ZERO))
+    assert(fixed.div(unit, two, Ceil) == Ok(unit))
+    assert(fixed.mul_div(unit, half, half, Floor) == Ok(unit))
+    assert(fixed.to_u64(result.unwrap(fixed.parse("2.50")), HalfEven) == Ok(2))
+    assert(fixed.to_u64(result.unwrap(fixed.parse("2.50")), HalfUp) == Ok(3))
+    assert(fixed.to_u128(result.unwrap(fixed.parse("3.50")), HalfEven) == Ok(u128.from_u64(4)))
+}
+
+@test
+fn fixed_full_products() {
+    assert(fixed.mul(fixed.MAX, fixed.ONE, Ceil) == Ok(fixed.MAX))
+    assert(fixed.div(fixed.MAX, fixed.ONE, HalfEven) == Ok(fixed.MAX))
+    assert(fixed.mul_div(fixed.MAX, fixed.MAX, fixed.MAX, Floor) == Ok(fixed.MAX))
+    assert(fixed.mul(fixed.MAX, fixed.from_u64(2), Floor) == Error(Overflow))
+    assert(fixed.div(fixed.MAX, fixed.ZERO, Ceil) == Error(DivisionByZero))
+    assert(fixed.mul_div(fixed.ZERO, fixed.ZERO, fixed.ZERO, Floor) == Error(DivisionByZero))
+}

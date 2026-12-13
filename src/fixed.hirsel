@@ -1,0 +1,124 @@
+/// Unsigned multiples of 10^-18. All raw bit patterns are valid.
+pub opaque type FixedU128: ordered + key + send + codec {
+    raw: u128.U128
+}
+
+pub const SCALE: u64 = 1000000000000000000
+
+pub const ZERO: FixedU128 = FixedU128(raw: u128.ZERO)
+
+pub const ONE: FixedU128 = FixedU128(raw: u128.U128(hi: 0, lo: SCALE))
+
+pub const MAX: FixedU128 = FixedU128(raw: u128.MAX)
+
+pub fn from_raw(x: u128.U128) -> FixedU128 noalloc {
+    FixedU128(raw: x)
+}
+
+pub fn to_raw(x: FixedU128) -> u128.U128 noalloc {
+    x.raw
+}
+
+pub fn from_u64(whole: u64) -> FixedU128 noalloc {
+    let (hi, lo) = int.mul_wide(whole, SCALE)
+    from_raw(u128.U128(hi: hi, lo: lo))
+}
+
+pub fn from_u128(whole: u128.U128) -> Result[FixedU128, intx.Error] noalloc {
+    Ok(from_raw(u128.checked_mul(whole, ONE.raw)?))
+}
+
+pub fn to_u128(x: FixedU128, mode: intx.Rounding) -> Result[u128.U128, intx.Error] noalloc {
+    u128.mul_div(x.raw, u128.ONE, ONE.raw, mode)
+}
+
+pub fn to_u64(x: FixedU128, mode: intx.Rounding) -> Result[u64, intx.Error] noalloc {
+    u128.to_u64(to_u128(x, mode)?)
+}
+
+pub fn checked_add(a: FixedU128, b: FixedU128) -> Result[FixedU128, intx.Error] noalloc {
+    Ok(from_raw(u128.checked_add(a.raw, b.raw)?))
+}
+
+pub fn checked_sub(a: FixedU128, b: FixedU128) -> Result[FixedU128, intx.Error] noalloc {
+    Ok(from_raw(u128.checked_sub(a.raw, b.raw)?))
+}
+
+pub fn saturating_add(a: FixedU128, b: FixedU128) -> FixedU128 noalloc {
+    from_raw(u128.saturating_add(a.raw, b.raw))
+}
+
+pub fn saturating_sub(a: FixedU128, b: FixedU128) -> FixedU128 noalloc {
+    from_raw(u128.saturating_sub(a.raw, b.raw))
+}
+
+/// Round once to a multiple of 10^-18, even when the product alone is out of range.
+pub fn mul_div(
+    a: FixedU128,
+    b: FixedU128,
+    d: FixedU128,
+    mode: intx.Rounding,
+) -> Result[FixedU128, intx.Error] noalloc {
+    Ok(from_raw(u128.mul_div(a.raw, b.raw, d.raw, mode)?))
+}
+
+pub fn mul(
+    a: FixedU128,
+    b: FixedU128,
+    mode: intx.Rounding,
+) -> Result[FixedU128, intx.Error] noalloc {
+    mul_div(a, b, ONE, mode)
+}
+
+pub fn div(
+    a: FixedU128,
+    b: FixedU128,
+    mode: intx.Rounding,
+) -> Result[FixedU128, intx.Error] noalloc {
+    mul_div(a, ONE, b, mode)
+}
+
+/// Accept digits and an optional decimal point followed by 1 through 18 digits.
+/// Parsing never rounds.
+pub fn parse(s: String) -> Result[FixedU128, intx.Error] noalloc {
+    let Some((whole, part)) = string.split_once(s, ".") else {
+        return from_u128(u128.parse(s)?)
+    }
+    let base = from_u128(u128.parse(whole)?)?
+    let n = string.byte_len(part)
+    if n == 0 {
+        return Error(Invalid)
+    }
+    let mut fraction = 0u64
+    for b in string.as_bytes(part) {
+        let Some(digit) = int.ascii_digit(b, 10) else {
+            return Error(Invalid)
+        }
+        if n <= 18 {
+            fraction = fraction * 10 + int.widen(digit)
+        }
+    }
+    if n > 18 {
+        return Error(Precision)
+    }
+    for _ in n .. 18 {
+        fraction *= 10
+    }
+    checked_add(base, from_raw(u128.from_u64(fraction)))
+}
+
+pub fn to_decimal(x: FixedU128) -> String {
+    let (whole, part) = result.unwrap(u128.div_rem(x.raw, ONE.raw))
+    let mut out = u128.to_decimal(whole)
+    let mut fraction = part.lo
+    if fraction != 0 {
+        let mut places = 18u64
+        while fraction % 10 == 0 {
+            fraction /= 10
+            places -= 1
+        }
+        string.push_char(mut out, '.')
+        string.push_uint(mut out, fraction, 10, places, '0')
+    }
+    out
+}

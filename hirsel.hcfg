@@ -10,6 +10,7 @@ pkg_v1.Package(
         ("src/u128.hirsel", "u128"),
         ("src/u256.hirsel", "u256"),
         ("src/i128.hirsel", "i128"),
+        ("src/fixed.hirsel", "fixed"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
