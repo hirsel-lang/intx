@@ -662,3 +662,65 @@ fn u256_and_i128_fastpath_differential() {
         }
     }
 }
+
+@test
+fn wide_product_digit_corrections() {
+    // With B = 2^64 and a = d - 1, the three multipliers M, M - B,
+    // M - 2B exercise a capped trial with and without a carry, then a
+    // two-step correction on both digits. M = 2^128 - 1.
+    let d = u128.U128(hi: 1u64 << 63, lo: int.U64_MAX)
+    let a = u128.wrapping_sub(d, u128.ONE)
+    for i in 0u64 .. 3 {
+        let b = u128.U128(hi: int.U64_MAX - i, lo: int.U64_MAX)
+        check_u128_mul_div_all_modes(a, b, d)
+        check_u128_mul_div_all_modes(b, a, d)
+    }
+    check_u128_mul_div_all_modes(a, u128.U128(hi: 1, lo: int.U64_MAX), d)
+    let x = u128.U128(hi: 1u64 << 63, lo: (1u64 << 63) - 1)
+    check_u128_mul_div_all_modes(x, u128.wrapping_sub(u128.MAX, u128.ONE), d)
+}
+
+@test
+fn wide_division_normalization_and_fit() {
+    for k in 0u64 .. 64 {
+        let d = u128.U128(hi: 1u64 << k, lo: int.U64_MAX)
+        let below = u128.wrapping_sub(d, u128.ONE)
+        let above = u128.wrapping_add(d, u128.ONE)
+        check_u128_div_pair(below, d)
+        check_u128_div_pair(above, d)
+        check_u128_div_pair(u128.MAX, d)
+        check_u128_mul_div_all_modes(below, u128.MAX, d)
+        check_u128_mul_div_all_modes(above, u128.MAX, d)
+        assert(u128.mul_div(d, u128.MAX, d, Ceil) == Ok(u128.MAX))
+        assert(u128.mul_div(above, u128.MAX, d, Floor) == Error(Overflow))
+    }
+}
+
+@test
+fn word_product_quotient_and_carry() {
+    // With B = 2^64 and d = 3B/4, (B-2)(d+1) = (B-1)d + B/4-2.
+    // Ceil must propagate the carry into the high word.
+    let a = u128.from_u64(int.U64_MAX - 1)
+    let d = u128.from_u64(3u64 << 62)
+    let b = u128.wrapping_add(d, u128.ONE)
+    assert(u128.mul_div(a, b, d, Ceil) == Ok(u128.U128(hi: 1, lo: 0)))
+    let edge = u128.from_u64(int.U64_MAX)
+    let divisors: Inline[
+        u64,
+        8,
+    ] = [1, 2, 3, 1000000000, 0xffffffff, 0x100000000, 0x100000001, int.U64_MAX]
+    for i in 0u64 .. 8 {
+        let d = u128.from_u64(divisors[i])
+        let p = result.unwrap(u128.checked_mul(edge, edge))
+        check_u128_div_pair(p, d)
+        check_u128_mul_div_all_modes(edge, edge, d)
+        check_u128_mul_div_all_modes(edge, d, d)
+        // Cross the high-word threshold, including wraparound for the largest d.
+        for j in 0u64 .. 3 {
+            let b = u128.from_u64(int.wrapping_add(divisors[i], j))
+            let product = result.unwrap(u128.checked_mul(edge, b))
+            check_u128_div_pair(product, d)
+            check_u128_mul_div_all_modes(edge, b, d)
+        }
+    }
+}

@@ -305,124 +305,104 @@ pub fn saturating_mul(a: U128, b: U128) -> U128 noalloc {
     }
 }
 
-cold fn div_u128_by_u64_q_slow(a: U128, d: u64) -> U128 noalloc {
-    if d == 1 {
-        return a
-    }
-    if (d & (d - 1)) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        return U128(hi: a.hi >> k, lo: (a.hi << (64 - k)) | (a.lo >> k))
-    }
+cold fn div_u128_by_u64_slow(a: U128, d: u64) -> U128 noalloc {
     if a.hi < d {
         let (q, _) = option.unwrap(int.div_wide(a.hi, a.lo, d))
-        return U128(hi: 0, lo: q)
+        return from_u64(q)
     }
-    let q_hi = a.hi / d
-    let rem_hi = int.wrapping_sub(a.hi, int.wrapping_mul(q_hi, d))
-    let (q_lo, _) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
-    U128(hi: q_hi, lo: q_lo)
-}
-
-cold fn div_u128_by_u64_rem_slow(a: U128, d: u64) -> (U128, u64) noalloc {
-    if d == 1 {
-        return (a, 0)
-    }
-    if (d & (d - 1)) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        return (U128(hi: a.hi >> k, lo: (a.hi << (64 - k)) | (a.lo >> k)), a.lo & (d - 1))
-    }
-    if a.hi < d {
-        let (q, r) = option.unwrap(int.div_wide(a.hi, a.lo, d))
-        return (U128(hi: 0, lo: q), r)
-    }
-    let q_hi = a.hi / d
-    let rem_hi = int.wrapping_sub(a.hi, int.wrapping_mul(q_hi, d))
-    let (q_lo, r) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
-    (U128(hi: q_hi, lo: q_lo), r)
+    let high = a.hi / d
+    let rem = a.hi % d
+    let (low, _) = option.unwrap(int.div_wide(rem, a.lo, d))
+    U128(hi: high, lo: low)
 }
 
 fn div_u128_by_u64_q_fast(a: U128, d: u64) -> U128 noalloc {
     if (d & 1) == 0 {
         let k: u64 = int.widen(int.trailing_zeros(d))
-        if a.hi < (1u64 << k) {
+        if (a.hi >> k) == 0 {
             let u = (a.hi << (64 - k)) | (a.lo >> k)
             return U128(hi: 0, lo: u / (d >> k))
         }
     } else if a.hi == 0 {
         return U128(hi: 0, lo: a.lo / d)
     }
-    div_u128_by_u64_q_slow(a, d)
+    div_u128_by_u64_slow(a, d)
 }
 
 fn div_u128_by_u64_rem_fast(a: U128, d: u64) -> (U128, u64) noalloc {
-    if (d & 1) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        if a.hi < (1u64 << k) {
-            let odd = d >> k
-            let u = (a.hi << (64 - k)) | (a.lo >> k)
-            let q = u / odd
-            let r_shifted = int.wrapping_sub(u, int.wrapping_mul(q, odd))
-            return (U128(hi: 0, lo: q), (r_shifted << k) | (a.lo & ((1u64 << k) - 1)))
-        }
-    } else if a.hi == 0 {
-        let q = a.lo / d
-        return (U128(hi: 0, lo: q), int.wrapping_sub(a.lo, int.wrapping_mul(q, d)))
-    }
-    div_u128_by_u64_rem_slow(a, d)
+    // r = a - q*d is below d, so its low word is the whole remainder.
+    let q = div_u128_by_u64_q_fast(a, d)
+    (q, int.wrapping_sub(a.lo, int.wrapping_mul(q.lo, d)))
 }
 
-fn div_u128_by_wide_norm_q(a: U128, b: U128, shift: u64) -> u64 noalloc {
-    let inv = 64 - shift
-    let v1 = (b.hi << shift) | (b.lo >> inv)
-    let v0 = b.lo << shift
-    let u2 = a.hi >> inv
-    let u1 = (a.hi << shift) | (a.lo >> inv)
-    let u0 = a.lo << shift
-    let (q0, rhat) = option.unwrap(int.div_wide(u2, u1, v1))
-    let mut q = q0
-    let (p_hi, p_lo) = int.mul_wide(q, v0)
-    if p_hi > rhat || (p_hi == rhat && p_lo > u0) {
-        q -= 1
-        let (rhat2, carry) = int.add_carry(rhat, v1, false)
-        if !carry {
-            let (p2_hi, p2_lo) = int.mul_wide(q, v0)
-            if p2_hi > rhat2 || (p2_hi == rhat2 && p2_lo > u0) {
-                q -= 1
-            }
-        }
+// One base-2^64 quotient digit. The divisor is normalized and prefix < divisor.
+// The top pair can overestimate by at most two. If the leading words match,
+// cap the trial at MAX and retain the extra bit of the trial remainder.
+fn divide_digit(prefix: U128, next: u64, divisor: U128) -> (u64, U128) noalloc {
+    let (trial, rem, extra) = if prefix.hi == divisor.hi {
+        let (r, carry) = int.add_carry(prefix.lo, divisor.hi, false)
+        (int.U64_MAX, r, carry)
+    } else {
+        let (q, r) = option.unwrap(int.div_wide(prefix.hi, prefix.lo, divisor.hi))
+        (q, r, false)
     }
-    q
+    let (hi, lo) = int.mul_wide(trial, divisor.lo)
+    let (diff, borrow) = sub_borrow(U128(hi: rem, lo: next), U128(hi: hi, lo: lo), false)
+    if extra || !borrow {
+        return (trial, diff)
+    }
+    let (once, crossed) = add_carry(diff, divisor, false)
+    if crossed {
+        return (trial - 1, once)
+    }
+    (trial - 2, wrapping_add(once, divisor))
 }
 
 cold fn div_u128_by_wide_q(a: U128, b: U128) -> U128 noalloc {
-    if a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo) {
+    if a.hi < b.hi {
         return ZERO
     }
-    if a.hi == b.hi {
-        return ONE
+    // Dividing the leading words gives an upper bound. It is exact whenever
+    // the low-word product fits the residual, since the residual is below b.
+    let trial = a.hi / b.hi
+    let top = int.wrapping_sub(a.hi, int.wrapping_mul(trial, b.hi))
+    let (hi, lo) = int.mul_wide(trial, b.lo)
+    if hi < top || (hi == top && lo <= a.lo) {
+        return from_u64(trial)
     }
-    let shift: u64 = int.widen(int.leading_zeros(b.hi))
-    if shift == 0 {
-        return ONE
+    let k = int.leading_zeros(b.hi)
+    if k == 0 {
+        // The divisor is at least 2^127 and the trial of one was too high.
+        return ZERO
     }
-    U128(hi: 0, lo: div_u128_by_wide_norm_q(a, b, shift))
+    let shift: u64 = int.widen(k)
+    let prefix = U128(hi: a.hi >> (64 - shift), lo: (a.hi << shift) | (a.lo >> (64 - shift)))
+    let (q, _) = divide_digit(prefix, a.lo << shift, shl(b, k))
+    from_u64(q)
 }
 
-cold fn div_u128_by_wide(a: U128, b: U128) -> (U128, U128) noalloc {
-    if a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo) {
-        return (ZERO, a)
+fn div_u128_by_wide(a: U128, b: U128) -> (U128, U128) noalloc {
+    let q = div_u128_by_wide_q(a, b)
+    (q, wrapping_sub(a, wrapping_mul(q, b)))
+}
+
+// The high half is smaller than d, so normalization cannot lose a bit.
+// The two digits consume exactly the two words of the low half.
+fn div_product(hi: U128, lo: U128, d: U128) -> (U128, U128) noalloc {
+    let k = int.leading_zeros(d.hi)
+    let mut prefix = hi
+    let mut low = lo
+    let mut divisor = d
+    if k != 0 {
+        prefix = shl(hi, k)
+        let shift: u64 = int.widen(k)
+        prefix.lo |= lo.hi >> (64 - shift)
+        low = shl(lo, k)
+        divisor = shl(d, k)
     }
-    if a.hi == b.hi {
-        return (ONE, U128(hi: 0, lo: a.lo - b.lo))
-    }
-    let shift: u64 = int.widen(int.leading_zeros(b.hi))
-    if shift == 0 {
-        return (ONE, wrapping_sub(a, b))
-    }
-    let q = div_u128_by_wide_norm_q(a, b, shift)
-    let (p_hi, p_lo) = int.mul_wide(q, b.lo)
-    let prod = U128(hi: int.wrapping_add(p_hi, int.wrapping_mul(q, b.hi)), lo: p_lo)
-    (U128(hi: 0, lo: q), wrapping_sub(a, prod))
+    let (upper, rem) = divide_digit(prefix, low.hi, divisor)
+    let (lower, r) = divide_digit(rem, low.lo, divisor)
+    (U128(hi: upper, lo: lower), shr(r, k))
 }
 
 pub fn div_rem(a: U128, b: U128) -> Result[(U128, U128), intx.Error] noalloc {
@@ -509,9 +489,6 @@ cold fn mul_div_slow(
         }
         let p2 = hi_prod.lo
         if p2 == 0 {
-            if mode == Floor {
-                return Ok(div_u128_by_u64_q_fast(lo_prod, d0))
-            }
             let (q, r) = div_u128_by_u64_rem_fast(lo_prod, d0)
             if !round_up_u64(mode, (q.lo & 1) != 0, r, d0) {
                 return Ok(q)
@@ -534,18 +511,20 @@ cold fn mul_div_slow(
         }
         return checked_add(q, ONE)
     }
-    if (a.hi | b.hi) == 0 {
-        let (p_hi, p_lo) = int.mul_wide(a.lo, b.lo)
-        if mode == Floor {
-            return Ok(div_u128_by_wide_q(U128(hi: p_hi, lo: p_lo), d))
-        }
-        let (q, r) = div_u128_by_wide(U128(hi: p_hi, lo: p_lo), d)
-        if round_up_u128(mode, (q.lo & 1) != 0, r, d) {
-            return Ok(wrapping_add(q, ONE))
-        }
-        return Ok(q)
+    let (hi, lo) = mul_full(a, b)
+    // The exact quotient needs a third limb iff the high half reaches d.
+    if hi >= d {
+        return Error(Overflow)
     }
-    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 2, mode)?))
+    let (q, r) = if hi == ZERO {
+        div_u128_by_wide(lo, d)
+    } else {
+        div_product(hi, lo, d)
+    }
+    if round_up_u128(mode, (q.lo & 1) != 0, r, d) {
+        return checked_add(q, ONE)
+    }
+    Ok(q)
 }
 
 /// Round the exact 256-bit product divided by d, checking only the final quotient.
@@ -556,9 +535,6 @@ pub fn mul_div(a: U128, b: U128, d: U128, mode: intx.Rounding) -> Result[U128, i
             return Error(DivisionByZero)
         }
         let (p_hi, p_lo) = int.mul_wide(a.lo, b.lo)
-        if mode == Floor {
-            return Ok(div_u128_by_u64_q_fast(U128(hi: p_hi, lo: p_lo), d0))
-        }
         let (q, r) = div_u128_by_u64_rem_fast(U128(hi: p_hi, lo: p_lo), d0)
         if round_up_u64(mode, (q.lo & 1) != 0, r, d0) {
             return Ok(wrapping_add(q, ONE))
