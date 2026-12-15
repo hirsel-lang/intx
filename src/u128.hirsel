@@ -305,23 +305,6 @@ pub fn saturating_mul(a: U128, b: U128) -> U128 noalloc {
     }
 }
 
-fn div_two_word_step(hi: u64, lo: u64, d: u64) -> (u64, u64) noalloc {
-    if (d & 1) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        if hi < (1u64 << k) {
-            let odd = d >> k
-            let u = (hi << (64 - k)) | (lo >> k)
-            let q = u / odd
-            let r_shifted = int.wrapping_sub(u, int.wrapping_mul(q, odd))
-            return (q, (r_shifted << k) | (lo & ((1u64 << k) - 1)))
-        }
-    } else if hi == 0 {
-        let q = lo / d
-        return (q, int.wrapping_sub(lo, int.wrapping_mul(q, d)))
-    }
-    option.unwrap(int.div_wide(hi, lo, d))
-}
-
 cold fn div_u128_by_u64_q_slow(a: U128, d: u64) -> U128 noalloc {
     if d == 1 {
         return a
@@ -336,20 +319,7 @@ cold fn div_u128_by_u64_q_slow(a: U128, d: u64) -> U128 noalloc {
     }
     let q_hi = a.hi / d
     let rem_hi = int.wrapping_sub(a.hi, int.wrapping_mul(q_hi, d))
-    let q_lo = if rem_hi == 0 {
-        a.lo / d
-    } else if (d & 1) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        if rem_hi < (1u64 << k) {
-            ((rem_hi << (64 - k)) | (a.lo >> k)) / (d >> k)
-        } else {
-            let (q, _) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
-            q
-        }
-    } else {
-        let (q, _) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
-        q
-    }
+    let (q_lo, _) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
     U128(hi: q_hi, lo: q_lo)
 }
 
@@ -367,7 +337,7 @@ cold fn div_u128_by_u64_rem_slow(a: U128, d: u64) -> (U128, u64) noalloc {
     }
     let q_hi = a.hi / d
     let rem_hi = int.wrapping_sub(a.hi, int.wrapping_mul(q_hi, d))
-    let (q_lo, r) = div_two_word_step(rem_hi, a.lo, d)
+    let (q_lo, r) = option.unwrap(int.div_wide(rem_hi, a.lo, d))
     (U128(hi: q_hi, lo: q_lo), r)
 }
 
@@ -555,8 +525,8 @@ cold fn mul_div_slow(
             let q_lo = (lo_prod.hi << inv) | (lo_prod.lo >> k)
             (U128(hi: q_hi, lo: q_lo), lo_prod.lo & (d0 - 1))
         } else {
-            let (q_hi, r1) = div_two_word_step(p2, lo_prod.hi, d0)
-            let (q_lo, r0) = div_two_word_step(r1, lo_prod.lo, d0)
+            let (q_hi, r1) = option.unwrap(int.div_wide(p2, lo_prod.hi, d0))
+            let (q_lo, r0) = option.unwrap(int.div_wide(r1, lo_prod.lo, d0))
             (U128(hi: q_hi, lo: q_lo), r0)
         }
         if !round_up_u64(mode, (q.lo & 1) != 0, r, d0) {

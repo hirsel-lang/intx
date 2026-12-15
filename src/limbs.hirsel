@@ -71,29 +71,6 @@ fn length(a: Words) -> u64 noalloc {
 // The incoming remainder is always smaller than the nonzero divisor.
 fn divide_word(mut u: Product, m: u64, d: u64) -> u64 noalloc {
     let mut r = 0u64
-    if (d & 1) == 0 {
-        let k: u64 = int.widen(int.trailing_zeros(d))
-        let odd = d >> k
-        let limit = 1u64 << k
-        let shift = 64 - k
-        let mask = limit - 1
-        for step in 0u64 .. m {
-            let i = m - 1 - step
-            let w = u.w[i]
-            if r < limit {
-                let shifted = (r << shift) | (w >> k)
-                let q = shifted / odd
-                let r_shifted = int.wrapping_sub(shifted, int.wrapping_mul(q, odd))
-                u.w[i] = q
-                r = (r_shifted << k) | (w & mask)
-            } else {
-                let (q, rem) = option.unwrap(int.div_wide(r, w, d))
-                u.w[i] = q
-                r = rem
-            }
-        }
-        return r
-    }
     for step in 0u64 .. m {
         let i = m - 1 - step
         let (q, rem) = option.unwrap(int.div_wide(r, u.w[i], d))
