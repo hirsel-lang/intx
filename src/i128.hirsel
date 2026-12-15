@@ -284,13 +284,19 @@ pub fn div_rem(a: I128, b: I128) -> Result[(I128, I128), intx.Error] noalloc {
 }
 
 pub fn checked_div(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
-    let (q, _) = div_rem(a, b)?
-    Ok(q)
+    let q = u128.checked_div(unsigned_abs(a), unsigned_abs(b))?
+    with_sign(q, is_negative(a) != is_negative(b))
 }
 
 pub fn checked_rem(a: I128, b: I128) -> Result[I128, intx.Error] noalloc {
-    let (_, r) = div_rem(a, b)?
-    Ok(r)
+    if b == ZERO {
+        return Error(DivisionByZero)
+    }
+    if a == MIN && b == I128(hi: -1, lo: int.U64_MAX) {
+        return Error(Overflow)
+    }
+    let r = u128.checked_rem(unsigned_abs(a), unsigned_abs(b))?
+    with_sign(r, is_negative(a))
 }
 
 /// Round a signed product ratio. HalfUp breaks ties away from zero.

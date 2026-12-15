@@ -284,3 +284,381 @@ fn fixed_chain_rounds_at_each_operation() {
     assert(fixed.to_raw(once) == u128.from_u64(288573894024284910))
     assert(fixed.to_decimal(once) == "0.28857389402428491")
 }
+
+fn u128_words(x: u128.U128) -> limbs.Words {
+    limbs.Words(w: [x.lo, x.hi, 0, 0])
+}
+
+fn u128_pack(w: limbs.Words) -> u128.U128 {
+    u128.U128(hi: w.w[1], lo: w.w[0])
+}
+
+fn u256_words(x: u256.U256) -> limbs.Words {
+    limbs.Words(w: [x.lo.lo, x.lo.hi, x.hi.lo, x.hi.hi])
+}
+
+fn u256_pack(w: limbs.Words) -> u256.U256 {
+    u256.U256(hi: u128.U128(hi: w.w[3], lo: w.w[2]), lo: u128.U128(hi: w.w[1], lo: w.w[0]))
+}
+
+fn ref_u128_mul(a: u128.U128, b: u128.U128) -> (u128.U128, bool) {
+    let (low, ov) = limbs.split(limbs.product(u128_words(a), u128_words(b), 2), 2)
+    (u128_pack(low), ov)
+}
+
+fn ref_u128_div_rem(a: u128.U128, b: u128.U128) -> Result[(u128.U128, u128.U128), intx.Error] {
+    let (q, r) = limbs.divide(limbs.extend(u128_words(a)), u128_words(b), 2)?
+    Ok((u128_pack(q), u128_pack(r)))
+}
+
+fn ref_u128_mul_div(
+    a: u128.U128,
+    b: u128.U128,
+    d: u128.U128,
+    mode: intx.Rounding,
+) -> Result[u128.U128, intx.Error] {
+    Ok(u128_pack(limbs.mul_div(u128_words(a), u128_words(b), u128_words(d), 2, mode)?))
+}
+
+fn check_u128_div_pair(a: u128.U128, b: u128.U128) {
+    let expected = ref_u128_div_rem(a, b)
+    let got_dr = u128.div_rem(a, b)
+    assert(got_dr == expected)
+    match expected {
+        Ok((q, r)) => {
+            assert(u128.checked_div(a, b) == Ok(q))
+            assert(u128.checked_rem(a, b) == Ok(r))
+            assert(r < b)
+            let prod = result.unwrap(u128.checked_mul(q, b))
+            assert(result.unwrap(u128.checked_add(prod, r)) == a)
+        },
+        Error(e) => {
+            assert(u128.checked_div(a, b) == Error(e))
+            assert(u128.checked_rem(a, b) == Error(e))
+        },
+    }
+}
+
+fn check_u128_mul_pair(a: u128.U128, b: u128.U128) {
+    let (expected_low, expected_ov) = ref_u128_mul(a, b)
+    assert(u128.wrapping_mul(a, b) == expected_low)
+    if expected_ov {
+        assert(u128.checked_mul(a, b) == Error(Overflow))
+        assert(u128.saturating_mul(a, b) == u128.MAX)
+    } else {
+        assert(u128.checked_mul(a, b) == Ok(expected_low))
+        assert(u128.saturating_mul(a, b) == expected_low)
+    }
+}
+
+fn check_u128_mul_div_all_modes(a: u128.U128, b: u128.U128, d: u128.U128) {
+    assert(u128.mul_div(a, b, d, Floor) == ref_u128_mul_div(a, b, d, Floor))
+    assert(u128.mul_div(a, b, d, Ceil) == ref_u128_mul_div(a, b, d, Ceil))
+    assert(u128.mul_div(a, b, d, HalfEven) == ref_u128_mul_div(a, b, d, HalfEven))
+    assert(u128.mul_div(a, b, d, HalfUp) == ref_u128_mul_div(a, b, d, HalfUp))
+}
+
+@test
+fn u128_even_divisor_threshold_and_remainder() {
+    // Test both sides of hi < 2^k for multiple shift counts k and odd factors,
+    // including powers of two (odd == 1) and composite even divisors (odd > 1).
+    let shifts: Inline[u64, 8] = [1, 2, 7, 18, 31, 32, 62, 63]
+    for s_idx in 0u64 .. 8 {
+        let k = shifts[s_idx]
+        let limit = 1u64 << k
+        let mask = limit - 1
+        let max_odd = int.U64_MAX >> k
+        let odds: Inline[u64, 4] = [
+            1,
+            3,
+            if max_odd >= 5 {
+                5
+            } else {
+                1
+            },
+            max_odd,
+        ]
+        for o_idx in 0u64 .. 4 {
+            let odd = odds[o_idx]
+            let d = odd << k
+            let b = u128.from_u64(d)
+            let his: Inline[u64, 8] = [
+                0,
+                1,
+                limit - 1,
+                limit,
+                if limit < int.U64_MAX {
+                    limit + 1
+                } else {
+                    limit
+                },
+                d - 1,
+                d,
+                int.U64_MAX,
+            ]
+            let los: Inline[u64, 6] = [0, 1, mask, limit, int.U64_MAX - mask, int.U64_MAX]
+            for h_idx in 0u64 .. 8 {
+                for l_idx in 0u64 .. 6 {
+                    let a = u128.U128(hi: his[h_idx], lo: los[l_idx])
+                    check_u128_div_pair(a, b)
+                }
+            }
+            // Also verify exact rounding ties on both sides of hi < 2^k.
+            let half = d / 2
+            let tie_his: Inline[u64, 3] = [0, limit - 1, limit]
+            for th in 0u64 .. 3 {
+                let base = u128.U128(hi: tie_his[th], lo: 0)
+                let (q, r) = result.unwrap(u128.div_rem(base, b))
+                let rem_lo = r.lo
+                // Construct dividend with exact remainder half - 1, half, half + 1.
+                let aligned = result.unwrap(u128.checked_sub(base, r))
+                if aligned.hi <= limit {
+                    check_u128_mul_div_all_modes(
+                        u128.wrapping_add(aligned, u128.from_u64(half - 1)),
+                        u128.ONE,
+                        b,
+                    )
+                    check_u128_mul_div_all_modes(
+                        u128.wrapping_add(aligned, u128.from_u64(half)),
+                        u128.ONE,
+                        b,
+                    )
+                    if half + 1 < d {
+                        check_u128_mul_div_all_modes(
+                            u128.wrapping_add(aligned, u128.from_u64(half + 1)),
+                            u128.ONE,
+                            b,
+                        )
+                    }
+                    // Odd quotient tie vs even quotient tie
+                    let next_mult = u128.wrapping_add(aligned, b)
+                    if next_mult > aligned {
+                        check_u128_mul_div_all_modes(
+                            u128.wrapping_add(next_mult, u128.from_u64(half)),
+                            u128.ONE,
+                            b,
+                        )
+                    }
+                }
+                let _ = (q, rem_lo)
+            }
+        }
+    }
+}
+
+@test
+fn checked_mul_then_div_vs_mul_div_semantics() {
+    // Intermediate checked overflow MUST fail in checked_mul + checked_div
+    // even when the exact product divided by d fits cleanly in the destination.
+    let two64 = u128.U128(hi: 1, lo: 0)
+    let scale = u128.from_u64(1024)
+    assert(u128.checked_mul(two64, two64) == Error(Overflow))
+    assert(u128.mul_div(two64, two64, scale, Floor) == Ok(u128.U128(hi: 1u64 << 54, lo: 0)))
+
+    let two = u128.from_u64(2)
+    let three = u128.from_u64(3)
+    assert(u128.checked_mul(u128.MAX, two) == Error(Overflow))
+    assert(u128.mul_div(u128.MAX, two, two, Floor) == Ok(u128.MAX))
+    assert(u128.mul_div(u128.MAX, two, two, Ceil) == Ok(u128.MAX))
+    assert(u128.mul_div(u128.MAX, two, two, HalfEven) == Ok(u128.MAX))
+    assert(u128.mul_div(u128.MAX, two, two, HalfUp) == Ok(u128.MAX))
+    check_u128_mul_div_all_modes(u128.MAX, two, three)
+    // Rounding carry pushes U128::MAX over the top:
+    assert(u128.mul_div(u128.MAX, three, three, Ceil) == Ok(u128.MAX))
+    assert(u128.mul_div(u128.MAX, u128.from_u64(4), three, Floor) == Error(Overflow))
+    // Zero divisor always yields DivisionByZero before checking product overflow:
+    assert(u128.mul_div(u128.MAX, u128.MAX, u128.ZERO, Floor) == Error(DivisionByZero))
+    assert(u128.mul_div(u128.ZERO, u128.ZERO, u128.ZERO, Ceil) == Error(DivisionByZero))
+
+    // When intermediate fits, checked_mul then checked_div matches mul_div(..., Floor).
+    let a = u128.from_u64(0xdeadbeefcafebabe)
+    let b = u128.from_u64(0x123456789abcdef0)
+    let d = u128.from_u64(1000000000000000000)
+    let prod = result.unwrap(u128.checked_mul(a, b))
+    let q_chain = result.unwrap(u128.checked_div(prod, d))
+    assert(u128.mul_div(a, b, d, Floor) == Ok(q_chain))
+
+    // U256: checked_mul overflows while mul_div fits; also U128::MAX^2 / 1 fits in U256!
+    let u256_two = u256.from_u64(2)
+    assert(u256.checked_mul(u256.MAX, u256_two) == Error(Overflow))
+    assert(u256.mul_div(u256.MAX, u256_two, u256_two, Floor) == Ok(u256.MAX))
+    let u128_max_wide = u256.from_u128(u128.MAX)
+    let u128_sq = result.unwrap(u256.checked_mul(u128_max_wide, u128_max_wide))
+    assert(u256.mul_div(u128_max_wide, u128_max_wide, u256.ONE, Floor) == Ok(u128_sq))
+    assert(u256.mul_div(u128_max_wide, u128_max_wide, u256.ONE, Ceil) == Ok(u128_sq))
+}
+
+@test
+fn u128_boundary_differential_matrix() {
+    let vals: Inline[
+        u128.U128,
+        12,
+    ] = [
+        u128.ZERO,
+        u128.ONE,
+        u128.from_u64(2),
+        u128.from_u64(3),
+        u128.from_u64(0x7fffffffffffffff),
+        u128.from_u64(0x8000000000000000),
+        u128.from_u64(int.U64_MAX),
+        u128.U128(hi: 1, lo: 0),
+        u128.U128(hi: 1, lo: int.U64_MAX),
+        u128.U128(hi: 0x8000000000000000, lo: 0),
+        u128.U128(hi: int.U64_MAX, lo: int.U64_MAX - 1),
+        u128.MAX,
+    ]
+    for i in 0u64 .. 12 {
+        for j in 0u64 .. 12 {
+            check_u128_mul_pair(vals[i], vals[j])
+            check_u128_div_pair(vals[i], vals[j])
+        }
+    }
+    // Wide divisor two-step quotient correction edge cases in U128 (hi > 0, shift > 0).
+    let corr_d = u128.U128(hi: 0x4000000000000000, lo: 0xffffffffffffffff)
+    let corr_a = u128.U128(hi: 0x3fffffffffffffff, lo: 0)
+    check_u128_div_pair(corr_a, corr_d)
+    check_u128_div_pair(u128.U128(hi: 0x7fffffffffffffff, lo: 0), corr_d)
+    check_u128_div_pair(u128.U128(hi: 0x7fffffffffffffff, lo: int.U64_MAX), corr_d)
+    check_u128_div_pair(u128.MAX, u128.U128(hi: 1, lo: int.U64_MAX))
+    check_u128_div_pair(u128.MAX, u128.U128(hi: 0x0000000100000000, lo: int.U64_MAX))
+    check_u128_div_pair(
+        u128.U128(hi: 0x8000000000000000, lo: 0),
+        u128.U128(hi: 0x4000000000000000, lo: int.U64_MAX),
+    )
+    check_u128_div_pair(
+        u128.U128(hi: 0x7ffffffffffffffe, lo: 1),
+        u128.U128(hi: 0x0000000000000001, lo: int.U64_MAX),
+    )
+
+    // Representative mul_div matrix across word, 3-limb, 4-limb, and wide-divisor regimes.
+    let md_ds: Inline[
+        u128.U128,
+        7,
+    ] = [
+        u128.ZERO,
+        u128.ONE,
+        u128.from_u64(16),
+        u128.from_u64(1000000000000000000),
+        u128.from_u64(int.U64_MAX),
+        u128.U128(hi: 1, lo: int.U64_MAX),
+        u128.MAX,
+    ]
+    let md_ops: Inline[
+        u128.U128,
+        6,
+    ] = [
+        u128.ZERO,
+        u128.from_u64(17),
+        u128.from_u64(int.U64_MAX),
+        u128.U128(hi: 1, lo: 0),
+        u128.U128(hi: 0x100000, lo: int.U64_MAX),
+        u128.MAX,
+    ]
+    for i in 0u64 .. 6 {
+        for j in 0u64 .. 6 {
+            for k in 0u64 .. 7 {
+                check_u128_mul_div_all_modes(md_ops[i], md_ops[j], md_ds[k])
+            }
+        }
+    }
+}
+
+@test
+fn u256_and_i128_fastpath_differential() {
+    let u256_vals: Inline[
+        u256.U256,
+        8,
+    ] = [
+        u256.ZERO,
+        u256.ONE,
+        u256.from_u64(1024),
+        u256.from_u64(int.U64_MAX),
+        u256.from_u128(u128.U128(hi: 1, lo: int.U64_MAX)),
+        u256.from_u128(u128.MAX),
+        u256.U256(hi: u128.ONE, lo: u128.ZERO),
+        u256.MAX,
+    ]
+    for i in 0u64 .. 8 {
+        for j in 0u64 .. 8 {
+            let a = u256_vals[i]
+            let b = u256_vals[j]
+            let (exp_low, exp_ov) = limbs.split(limbs.product(u256_words(a), u256_words(b), 4), 4)
+            let low = u256_pack(exp_low)
+            assert(u256.wrapping_mul(a, b) == low)
+            if exp_ov {
+                assert(u256.checked_mul(a, b) == Error(Overflow))
+                assert(u256.saturating_mul(a, b) == u256.MAX)
+            } else {
+                assert(u256.checked_mul(a, b) == Ok(low))
+                assert(u256.saturating_mul(a, b) == low)
+            }
+            let exp_div = limbs.divide(limbs.extend(u256_words(a)), u256_words(b), 4)
+            match exp_div {
+                Ok((qw, rw)) => {
+                    let q = u256_pack(qw)
+                    let r = u256_pack(rw)
+                    assert(u256.div_rem(a, b) == Ok((q, r)))
+                    assert(u256.checked_div(a, b) == Ok(q))
+                    assert(u256.checked_rem(a, b) == Ok(r))
+                },
+                Error(e) => {
+                    assert(u256.div_rem(a, b) == Error(e))
+                    assert(u256.checked_div(a, b) == Error(e))
+                    assert(u256.checked_rem(a, b) == Error(e))
+                },
+            }
+        }
+    }
+    // U256 mul_div across narrow and wide regimes.
+    assert(
+        u256.mul_div(
+            u256.from_u64(int.U64_MAX),
+            u256.from_u64(int.U64_MAX),
+            u256.from_u64(1000000000000000000),
+            HalfEven,
+        )
+            == Ok(u256_pack(result
+                .unwrap(limbs.mul_div(
+                u256_words(u256.from_u64(int.U64_MAX)),
+                u256_words(u256.from_u64(int.U64_MAX)),
+                u256_words(u256.from_u64(1000000000000000000)),
+                4,
+                HalfEven,
+            )))),
+    )
+    assert(
+        u256.mul_div(u256.from_u64(7), u256.from_u64(9), u256.ZERO, Floor) == Error(DivisionByZero),
+    )
+
+    // I128 checked_div / checked_rem consistency with div_rem across signs and extremes.
+    let i_vals: Inline[
+        i128.I128,
+        9,
+    ] = [
+        i128.MIN,
+        i128.wrapping_add(i128.MIN, i128.ONE),
+        i128.from_i64(-1000000000000000000),
+        i128.from_i64(-1),
+        i128.ZERO,
+        i128.ONE,
+        i128.from_i64(2),
+        i128.from_i64(1000000000000000000),
+        i128.MAX,
+    ]
+    for i in 0u64 .. 9 {
+        for j in 0u64 .. 9 {
+            let a = i_vals[i]
+            let b = i_vals[j]
+            match i128.div_rem(a, b) {
+                Ok((q, r)) => {
+                    assert(i128.checked_div(a, b) == Ok(q))
+                    assert(i128.checked_rem(a, b) == Ok(r))
+                },
+                Error(e) => {
+                    assert(i128.checked_div(a, b) == Error(e))
+                    assert(i128.checked_rem(a, b) == Error(e))
+                },
+            }
+        }
+    }
+}

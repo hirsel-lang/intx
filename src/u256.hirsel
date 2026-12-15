@@ -234,50 +234,101 @@ pub fn saturating_sub(a: U256, b: U256) -> U256 noalloc {
     }
 }
 
-fn multiply(a: U256, b: U256) -> (U256, bool) noalloc {
-    let (low, overflow) = limbs.split(limbs.product(words(a), words(b), 4), 4)
-    (pack(low), overflow)
-}
-
 pub fn checked_mul(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
-    let (x, overflow) = multiply(a, b)
-    if overflow {
-        Error(Overflow)
-    } else {
-        Ok(x)
+    if a.hi == u128.ZERO && b.hi == u128.ZERO {
+        let (hi, lo) = u128.mul_full(a.lo, b.lo)
+        return Ok(U256(hi: hi, lo: lo))
     }
+    if a.hi != u128.ZERO && b.hi != u128.ZERO {
+        return Error(Overflow)
+    }
+    let (hi_half, lo_other) = if a.hi != u128.ZERO {
+        (a.hi, b.lo)
+    } else {
+        (b.hi, a.lo)
+    }
+    let cross = u128.checked_mul(hi_half, lo_other)?
+    let (lo_hi, lo_lo) = u128.mul_full(a.lo, b.lo)
+    let hi = u128.checked_add(lo_hi, cross)?
+    Ok(U256(hi: hi, lo: lo_lo))
 }
 
 pub fn wrapping_mul(a: U256, b: U256) -> U256 noalloc {
-    let (x, _) = multiply(a, b)
-    x
+    let (lo_hi, lo_lo) = u128.mul_full(a.lo, b.lo)
+    let cross = u128.wrapping_add(u128.wrapping_mul(a.hi, b.lo), u128.wrapping_mul(a.lo, b.hi))
+    U256(hi: u128.wrapping_add(lo_hi, cross), lo: lo_lo)
 }
 
 pub fn saturating_mul(a: U256, b: U256) -> U256 noalloc {
-    let (x, overflow) = multiply(a, b)
-    if overflow {
-        MAX
-    } else {
-        x
+    match checked_mul(a, b) {
+        Ok(x) => x,
+        Error(_) => MAX,
     }
 }
 
-pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
+cold fn div_rem_wide(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
     let (q, r) = limbs.divide(limbs.extend(words(a)), words(b), 4)?
     Ok((pack(q), pack(r)))
 }
 
+cold fn mul_div_wide(
+    a: U256,
+    b: U256,
+    d: U256,
+    mode: intx.Rounding,
+) -> Result[U256, intx.Error] noalloc {
+    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 4, mode)?))
+}
+
+pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
+    if b == ZERO {
+        return Error(DivisionByZero)
+    }
+    if a.hi == u128.ZERO && b.hi == u128.ZERO {
+        let (q, r) = u128.div_rem(a.lo, b.lo)?
+        return Ok((from_u128(q), from_u128(r)))
+    }
+    if a < b {
+        return Ok((ZERO, a))
+    }
+    div_rem_wide(a, b)
+}
+
 pub fn checked_div(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
-    let (q, _) = div_rem(a, b)?
+    if b == ZERO {
+        return Error(DivisionByZero)
+    }
+    if a.hi == u128.ZERO && b.hi == u128.ZERO {
+        return Ok(from_u128(u128.checked_div(a.lo, b.lo)?))
+    }
+    if a < b {
+        return Ok(ZERO)
+    }
+    let (q, _) = div_rem_wide(a, b)?
     Ok(q)
 }
 
 pub fn checked_rem(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
-    let (_, r) = div_rem(a, b)?
+    if b == ZERO {
+        return Error(DivisionByZero)
+    }
+    if a.hi == u128.ZERO && b.hi == u128.ZERO {
+        return Ok(from_u128(u128.checked_rem(a.lo, b.lo)?))
+    }
+    if a < b {
+        return Ok(a)
+    }
+    let (_, r) = div_rem_wide(a, b)?
     Ok(r)
 }
 
 /// Round the exact 512-bit product divided by d, checking only the final quotient.
 pub fn mul_div(a: U256, b: U256, d: U256, mode: intx.Rounding) -> Result[U256, intx.Error] noalloc {
-    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 4, mode)?))
+    if d == ZERO {
+        return Error(DivisionByZero)
+    }
+    if a.hi == u128.ZERO && b.hi == u128.ZERO && d.hi == u128.ZERO && (a.lo.hi | b.lo.hi) == 0 {
+        return Ok(from_u128(u128.mul_div(a.lo, b.lo, d.lo, mode)?))
+    }
+    mul_div_wide(a, b, d, mode)
 }
