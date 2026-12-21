@@ -107,5 +107,5 @@ destination range, `DivisionByZero`, `Invalid` for malformed text and
 ```sh
 hirsel fmt --check .
 hirsel check . --frozen
-hirsel test . --frozen --backend cranelift,llvm -j 2 --test-timeout 300
+hirsel test . --all --frozen -j 2 --test-timeout 300
 ```
