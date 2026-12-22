@@ -104,6 +104,10 @@ destination range, `DivisionByZero`, `Invalid` for malformed text and
 
 ## Run the laws
 
+`tests/python_laws.hirsel` recomputes `tests/vectors.hirsel`, whose expected values come
+from CPython's `int`: carries, borrows, products and quotients at every limb edge, all
+four rounding modes, shifts up to the largest `u32`, and text at and past the bounds.
+
 ```sh
 hirsel fmt --check .
 hirsel check . --frozen

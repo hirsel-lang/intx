@@ -1,0 +1,297 @@
+// Each law recomputes every line of a corpus evaluated with CPython's int, an
+// implementation that shares no code with this package. In the corpus "o" is
+// Overflow and "z" is DivisionByZero. A mismatch prints the case.
+
+const MODES: Inline[intx.Rounding, 4] = [Floor, Ceil, HalfEven, HalfUp]
+
+fn split(s: String, sep: u8) -> List[String] {
+    let b = string.as_bytes(s)
+    let n = list.len(b)
+    let mut out: List[String] = list.new()
+    let mut start = 0u64
+    for i in 0u64 .. n + 1 {
+        if i == n || b[i] == sep {
+            if i > start {
+                list.push(mut out, string.from(string.slice(s, start, i)))
+            }
+            start = i + 1
+        }
+    }
+    out
+}
+
+fn same(got: String, want: String, line: String) {
+    if got != want {
+        fail("got \(got), want \(want) in: \(line)")
+    }
+}
+
+fn error_text(e: intx.Error) -> String {
+    match e {
+        Overflow => "o",
+        DivisionByZero => "z",
+        Invalid => "invalid",
+        Precision => "precision",
+    }
+}
+
+fn a128(s: String) -> u128.U128 {
+    result.unwrap(u128.parse_hex(s))
+}
+
+fn a256(s: String) -> u256.U256 {
+    result.unwrap(u256.parse_hex(s))
+}
+
+fn s128(s: String) -> i128.I128 {
+    result.unwrap(i128.parse_hex(s))
+}
+
+fn t128(r: Result[u128.U128, intx.Error]) -> String {
+    match r {
+        Ok(x) => u128.to_hex(x),
+        Error(e) => error_text(e),
+    }
+}
+
+fn t256(r: Result[u256.U256, intx.Error]) -> String {
+    match r {
+        Ok(x) => u256.to_hex(x),
+        Error(e) => error_text(e),
+    }
+}
+
+fn ti128(r: Result[i128.I128, intx.Error]) -> String {
+    match r {
+        Ok(x) => i128.to_hex(x),
+        Error(e) => error_text(e),
+    }
+}
+
+fn count(s: String) -> u32 {
+    int.narrow(result.unwrap(u128.to_u64(result.unwrap(u128.parse(s)))))
+}
+
+// The checked form refuses exactly when the exact result leaves the range.
+fn checked(flag: String, value: String) -> String {
+    if flag == "1" {
+        "o"
+    } else {
+        string.from(value)
+    }
+}
+
+fn clamped(flag: String, value: String, limit: String) -> String {
+    if flag == "1" {
+        string.from(limit)
+    } else {
+        string.from(value)
+    }
+}
+
+@test
+fn u128_carries_borrows_products_and_quotients() {
+    let top = "ffffffffffffffffffffffffffffffff"
+    for line in split(vectors.u128_pairs(), b'\n') {
+        let f = split(line, b' ')
+        let a = a128(f[0])
+        let b = a128(f[1])
+        same(t128(u128.checked_add(a, b)), checked(f[2], f[3]), line)
+        same(u128.to_hex(u128.wrapping_add(a, b)), f[3], line)
+        same(u128.to_hex(u128.saturating_add(a, b)), clamped(f[2], f[3], top), line)
+        same(t128(u128.checked_sub(a, b)), checked(f[4], f[5]), line)
+        same(u128.to_hex(u128.wrapping_sub(a, b)), f[5], line)
+        same(u128.to_hex(u128.saturating_sub(a, b)), clamped(f[4], f[5], "0"), line)
+        same(t128(u128.checked_mul(a, b)), checked(f[6], f[7]), line)
+        same(u128.to_hex(u128.wrapping_mul(a, b)), f[7], line)
+        same(u128.to_hex(u128.saturating_mul(a, b)), clamped(f[6], f[7], top), line)
+        same(t128(u128.checked_div(a, b)), f[8], line)
+        same(t128(u128.checked_rem(a, b)), f[9], line)
+        match u128.div_rem(a, b) {
+            Ok((q, r)) => {
+                same(u128.to_hex(q), f[8], line)
+                same(u128.to_hex(r), f[9], line)
+            },
+            Error(e) => same(error_text(e), f[8], line),
+        }
+    }
+}
+
+@test
+fn u256_carries_borrows_products_and_quotients() {
+    let top = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    for line in split(vectors.u256_pairs(), b'\n') {
+        let f = split(line, b' ')
+        let a = a256(f[0])
+        let b = a256(f[1])
+        same(t256(u256.checked_add(a, b)), checked(f[2], f[3]), line)
+        same(u256.to_hex(u256.wrapping_add(a, b)), f[3], line)
+        same(u256.to_hex(u256.saturating_add(a, b)), clamped(f[2], f[3], top), line)
+        same(t256(u256.checked_sub(a, b)), checked(f[4], f[5]), line)
+        same(u256.to_hex(u256.wrapping_sub(a, b)), f[5], line)
+        same(u256.to_hex(u256.saturating_sub(a, b)), clamped(f[4], f[5], "0"), line)
+        same(t256(u256.checked_mul(a, b)), checked(f[6], f[7]), line)
+        same(u256.to_hex(u256.wrapping_mul(a, b)), f[7], line)
+        same(u256.to_hex(u256.saturating_mul(a, b)), clamped(f[6], f[7], top), line)
+        same(t256(u256.checked_div(a, b)), f[8], line)
+        same(t256(u256.checked_rem(a, b)), f[9], line)
+        match u256.div_rem(a, b) {
+            Ok((q, r)) => {
+                same(u256.to_hex(q), f[8], line)
+                same(u256.to_hex(r), f[9], line)
+            },
+            Error(e) => same(error_text(e), f[8], line),
+        }
+    }
+}
+
+@test
+fn i128_carries_borrows_products_and_quotients() {
+    for line in split(vectors.i128_pairs(), b'\n') {
+        let f = split(line, b' ')
+        let a = s128(f[0])
+        let b = s128(f[1])
+        same(ti128(i128.checked_add(a, b)), checked(f[2], f[3]), line)
+        same(i128.to_hex(i128.wrapping_add(a, b)), f[3], line)
+        same(i128.to_hex(i128.saturating_add(a, b)), f[4], line)
+        same(ti128(i128.checked_sub(a, b)), checked(f[5], f[6]), line)
+        same(i128.to_hex(i128.wrapping_sub(a, b)), f[6], line)
+        same(i128.to_hex(i128.saturating_sub(a, b)), f[7], line)
+        same(ti128(i128.checked_mul(a, b)), checked(f[8], f[9]), line)
+        same(i128.to_hex(i128.wrapping_mul(a, b)), f[9], line)
+        same(i128.to_hex(i128.saturating_mul(a, b)), f[10], line)
+        same(ti128(i128.checked_div(a, b)), f[11], line)
+        same(ti128(i128.checked_rem(a, b)), f[12], line)
+        match i128.div_rem(a, b) {
+            Ok((q, r)) => {
+                same(i128.to_hex(q), f[11], line)
+                same(i128.to_hex(r), f[12], line)
+            },
+            Error(e) => same(error_text(e), f[11], line),
+        }
+    }
+}
+
+@test
+fn exact_ratios_round_once_in_every_mode() {
+    for line in split(vectors.u128_ratios(), b'\n') {
+        let f = split(line, b' ')
+        for m in 0u64 .. 4 {
+            let got = u128.mul_div(a128(f[0]), a128(f[1]), a128(f[2]), MODES[m])
+            same(t128(got), f[3 + m], line)
+        }
+    }
+    for line in split(vectors.u256_ratios(), b'\n') {
+        let f = split(line, b' ')
+        for m in 0u64 .. 4 {
+            let got = u256.mul_div(a256(f[0]), a256(f[1]), a256(f[2]), MODES[m])
+            same(t256(got), f[3 + m], line)
+        }
+    }
+    for line in split(vectors.i128_ratios(), b'\n') {
+        let f = split(line, b' ')
+        for m in 0u64 .. 4 {
+            let got = i128.mul_div(s128(f[0]), s128(f[1]), s128(f[2]), MODES[m])
+            same(ti128(got), f[3 + m], line)
+        }
+    }
+}
+
+@test
+fn shifts_at_and_beyond_the_width() {
+    for line in split(vectors.u128_shifts(), b'\n') {
+        let f = split(line, b' ')
+        same(u128.to_hex(u128.shl(a128(f[0]), count(f[1]))), f[2], line)
+        same(u128.to_hex(u128.shr(a128(f[0]), count(f[1]))), f[3], line)
+    }
+    for line in split(vectors.u256_shifts(), b'\n') {
+        let f = split(line, b' ')
+        same(u256.to_hex(u256.shl(a256(f[0]), count(f[1]))), f[2], line)
+        same(u256.to_hex(u256.shr(a256(f[0]), count(f[1]))), f[3], line)
+    }
+    for line in split(vectors.i128_shifts(), b'\n') {
+        let f = split(line, b' ')
+        same(i128.to_hex(i128.shl(s128(f[0]), count(f[1]))), f[2], line)
+        same(i128.to_hex(i128.shr(s128(f[0]), count(f[1]))), f[3], line)
+    }
+}
+
+@test
+fn text_and_bit_counts_at_the_bounds() {
+    for line in split(vectors.u128_text(), b'\n') {
+        let f = split(line, b' ')
+        let x = a128(f[0])
+        same(u128.to_hex(x), f[0], line)
+        same(u128.to_decimal(x), f[1], line)
+        assert(u128.parse(f[1]) == Ok(x))
+        assert(u128.parse("000\(f[1])") == Ok(x))
+        assert(u128.leading_zeros(x) == count(f[2]))
+        assert(u128.trailing_zeros(x) == count(f[3]))
+        assert(u128.bit_len(x) == count(f[4]))
+    }
+    for line in split(vectors.u256_text(), b'\n') {
+        let f = split(line, b' ')
+        let x = a256(f[0])
+        same(u256.to_hex(x), f[0], line)
+        same(u256.to_decimal(x), f[1], line)
+        assert(u256.parse(f[1]) == Ok(x))
+        assert(u256.parse("000\(f[1])") == Ok(x))
+        assert(u256.leading_zeros(x) == count(f[2]))
+        assert(u256.trailing_zeros(x) == count(f[3]))
+        assert(u256.bit_len(x) == count(f[4]))
+    }
+    for line in split(vectors.i128_text(), b'\n') {
+        let f = split(line, b' ')
+        let x = s128(f[0])
+        same(i128.to_hex(x), f[0], line)
+        same(i128.to_decimal(x), f[1], line)
+        assert(i128.parse(f[1]) == Ok(x))
+        assert(i128.leading_zeros(x) == count(f[2]))
+        assert(i128.trailing_zeros(x) == count(f[3]))
+        assert(i128.bit_len(x) == count(f[4]))
+    }
+}
+
+@test
+fn text_past_the_bounds_overflows() {
+    for line in split(vectors.u128_overflow(), b'\n') {
+        let f = split(line, b' ')
+        same(t128(u128.parse_hex(f[0])), "o", line)
+        same(t128(u128.parse(f[1])), "o", line)
+    }
+    for line in split(vectors.u256_overflow(), b'\n') {
+        let f = split(line, b' ')
+        same(t256(u256.parse_hex(f[0])), "o", line)
+        same(t256(u256.parse(f[1])), "o", line)
+    }
+    for line in split(vectors.i128_overflow(), b'\n') {
+        let f = split(line, b' ')
+        same(ti128(i128.parse_hex(f[0])), "o", line)
+        same(ti128(i128.parse(f[1])), "o", line)
+    }
+}
+
+fn raw_text(r: Result[fixed.FixedU128, intx.Error]) -> String {
+    match r {
+        Ok(x) => u128.to_hex(fixed.to_raw(x)),
+        Error(e) => error_text(e),
+    }
+}
+
+@test
+fn fixed_point_rounds_the_exact_value_once() {
+    for line in split(vectors.fixed_ops(), b'\n') {
+        let f = split(line, b' ')
+        let a = fixed.from_raw(a128(f[0]))
+        let b = fixed.from_raw(a128(f[1]))
+        let d = fixed.from_raw(a128(f[2]))
+        for m in 0u64 .. 4 {
+            same(raw_text(fixed.mul(a, b, MODES[m])), f[3 + m], line)
+            same(raw_text(fixed.div(a, b, MODES[m])), f[7 + m], line)
+            same(raw_text(fixed.mul_div(a, b, d, MODES[m])), f[11 + m], line)
+            same(t128(fixed.to_u128(a, MODES[m])), f[15 + m], line)
+        }
+        same(fixed.to_decimal(a), f[19], line)
+        assert(fixed.parse(f[19]) == Ok(a))
+    }
+}

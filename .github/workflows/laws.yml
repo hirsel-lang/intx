@@ -15,3 +15,36 @@ concurrency:
 jobs:
   laws:
     uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bf44d0a19ff846c0a2dfbd813923d78e57371560
+    with:
+      floors: '{".": 30}'
+      required: |-
+        hirsel.ai/intx@1/python_laws/u128_carries_borrows_products_and_quotients
+        hirsel.ai/intx@1/python_laws/u256_carries_borrows_products_and_quotients
+        hirsel.ai/intx@1/python_laws/i128_carries_borrows_products_and_quotients
+        hirsel.ai/intx@1/python_laws/exact_ratios_round_once_in_every_mode
+        hirsel.ai/intx@1/python_laws/shifts_at_and_beyond_the_width
+        hirsel.ai/intx@1/python_laws/text_and_bit_counts_at_the_bounds
+        hirsel.ai/intx@1/python_laws/text_past_the_bounds_overflows
+        hirsel.ai/intx@1/python_laws/fixed_point_rounds_the_exact_value_once
+        hirsel.ai/intx@1/laws/unsigned_extremes
+        hirsel.ai/intx@1/laws/full_products
+        hirsel.ai/intx@1/laws/quotient_correction
+        hirsel.ai/intx@1/laws/rounding_at_the_limit
+        hirsel.ai/intx@1/laws/across_limbs
+        hirsel.ai/intx@1/laws/unsigned_notation
+        hirsel.ai/intx@1/laws/signed_extremes
+        hirsel.ai/intx@1/laws/signs_and_rounding
+        hirsel.ai/intx@1/laws/signed_notation_and_range
+        hirsel.ai/intx@1/laws/fixed_scale_and_range
+        hirsel.ai/intx@1/laws/fixed_single_rounding
+        hirsel.ai/intx@1/laws/fixed_full_products
+        hirsel.ai/intx@1/laws/each_bit_has_a_unique_byte_and_mask
+        hirsel.ai/intx@1/laws/round_with_a_full_width_remainder
+        hirsel.ai/intx@1/laws/fixed_chain_rounds_at_each_operation
+        hirsel.ai/intx@1/laws/u128_even_divisor_threshold_and_remainder
+        hirsel.ai/intx@1/laws/checked_mul_then_div_vs_mul_div_semantics
+        hirsel.ai/intx@1/laws/u128_boundary_differential_matrix
+        hirsel.ai/intx@1/laws/u256_and_i128_fastpath_differential
+        hirsel.ai/intx@1/laws/wide_product_digit_corrections
+        hirsel.ai/intx@1/laws/wide_division_normalization_and_fit
+        hirsel.ai/intx@1/laws/word_product_quotient_and_carry
