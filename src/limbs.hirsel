@@ -223,26 +223,110 @@ pkg fn mul_div(
     Error(Overflow)
 }
 
-pkg fn parse(s: String, radix: u32, n: u64) -> Result[Words, intx.Error] noalloc {
-    if string.byte_len(s) == 0 {
-        return Error(Invalid)
+// Zero denotes a full word (radix^digits = 2^64).
+fn chunk_size(radix: u32) -> (u64, u64) noalloc {
+    match radix {
+        2 => (64, 0),
+        3 => (40, 12157665459056928801),
+        4 => (32, 0),
+        5 => (27, 7450580596923828125),
+        6 => (24, 4738381338321616896),
+        7 => (22, 3909821048582988049),
+        8 => (21, 9223372036854775808),
+        9 => (20, 12157665459056928801),
+        10 => (19, 10000000000000000000),
+        11 => (18, 5559917313492231481),
+        12 => (17, 2218611106740436992),
+        13 => (17, 8650415919381337933),
+        14 => (16, 2177953337809371136),
+        15 => (16, 6568408355712890625),
+        16 => (16, 0),
+        17 => (15, 2862423051509815793),
+        18 => (15, 6746640616477458432),
+        19 => (15, 15181127029874798299),
+        20 => (14, 1638400000000000000),
+        21 => (14, 3243919932521508681),
+        22 => (14, 6221821273427820544),
+        23 => (14, 11592836324538749809),
+        24 => (13, 876488338465357824),
+        25 => (13, 1490116119384765625),
+        26 => (13, 2481152873203736576),
+        27 => (13, 4052555153018976267),
+        28 => (13, 6502111422497947648),
+        29 => (13, 10260628712958602189),
+        30 => (13, 15943230000000000000),
+        31 => (12, 787662783788549761),
+        32 => (12, 1152921504606846976),
+        33 => (12, 1667889514952984961),
+        34 => (12, 2386420683693101056),
+        35 => (12, 3379220508056640625),
+        36 => (12, 4738381338321616896),
+        _ => (0, 0),
     }
-    let mut a = ZERO
-    for b in string.as_bytes(s) {
-        let Some(d) = int.ascii_digit(b, radix) else {
-            return Error(Invalid)
-        }
-        let mut carry: u64 = int.widen(d)
+}
+
+fn append_chunk(mut a: Product, n: u64, power: u64, chunk: u64) -> Result[(), intx.Error] noalloc {
+    let mut carry = chunk
+    if power == 0 {
         for i in 0u64 .. n {
-            let (low, high) = mac(a.w[i], int.widen(radix), 0, carry)
+            let word = a.w[i]
+            a.w[i] = carry
+            carry = word
+        }
+    } else {
+        for i in 0u64 .. n {
+            let (low, high) = mac(a.w[i], power, 0, carry)
             a.w[i] = low
             carry = high
         }
-        if carry != 0 {
-            return Error(Overflow)
+    }
+    if carry != 0 {
+        return Error(Overflow)
+    }
+    Ok(())
+}
+
+pkg fn parse_wide(s: String, radix: u32, n: u64) -> Result[Product, intx.Error] noalloc {
+    let (digits, power) = chunk_size(radix)
+    let input = string.as_bytes(s)
+    let len = list.len(input)
+    if digits == 0 || len == 0 {
+        return Error(Invalid)
+    }
+    let base: u64 = int.widen(radix)
+    let mut a = EMPTY
+    let mut at = 0u64
+    // Put the partial chunk first so every subsequent multiplier is constant.
+    let mut end = (len - 1) % digits + 1
+    while at < len {
+        let start = at
+        let mut chunk = 0u64
+        while at < end {
+            let Some(d) = int.ascii_digit(input[at], radix) else {
+                // Overflow in the valid prefix precedes a later invalid byte.
+                let mut partial = 1u64
+                for _ in start .. at {
+                    partial *= base
+                }
+                append_chunk(mut a, n, partial, chunk)?
+                return Error(Invalid)
+            }
+            chunk = int.wrapping_add(int.wrapping_mul(chunk, base), int.widen(d))
+            at += 1
         }
+        if start == 0 {
+            a.w[0] = chunk
+        } else {
+            append_chunk(mut a, n, power, chunk)?
+        }
+        end += digits
     }
     Ok(a)
+}
+
+pkg fn parse(s: String, radix: u32, n: u64) -> Result[Words, intx.Error] noalloc {
+    let a = parse_wide(s, radix, n)?
+    Ok(Words(w: [a.w[0], a.w[1], a.w[2], a.w[3]]))
 }
 
 pkg fn decimal(a: Words) -> String {

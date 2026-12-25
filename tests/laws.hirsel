@@ -724,3 +724,97 @@ fn word_product_quotient_and_carry() {
         }
     }
 }
+
+fn digit_oracle(s: String, radix: u32, n: u64) -> Result[limbs.Product, intx.Error] noalloc {
+    if string.byte_len(s) == 0 {
+        return Error(Invalid)
+    }
+    let mut a = limbs.Product(w: [0; 9])
+    for byte in string.as_bytes(s) {
+        let Some(d) = int.ascii_digit(byte, radix) else {
+            return Error(Invalid)
+        }
+        let mut carry: u64 = int.widen(d)
+        for i in 0u64 .. n {
+            let (hi, lo) = int.mul_wide(a.w[i], int.widen(radix))
+            let (word, extra) = int.add_carry(lo, carry, false)
+            a.w[i] = word
+            carry = if extra {
+                hi + 1
+            } else {
+                hi
+            }
+        }
+        if carry != 0 {
+            return Error(Overflow)
+        }
+    }
+    Ok(a)
+}
+
+fn check_parse(s: String, radix: u32, n: u64) {
+    match (limbs.parse_wide(s, radix, n), digit_oracle(s, radix, n)) {
+        (Ok(a), Ok(b)) => {
+            for i in 0u64 .. n {
+                assert(a.w[i] == b.w[i])
+            }
+        },
+        (Error(a), Error(b)) => assert(a == b),
+        _ => assert(false),
+    }
+}
+
+fn boundary(n: u64, radix: u32, overflow: bool) -> String {
+    let mut words: Inline[u64, 9] = [0; 9]
+    if overflow {
+        words[n] = 1
+    } else {
+        for i in 0u64 .. n {
+            words[i] = 0xffffffffffffffff
+        }
+    }
+    let mut used = n + 1
+    let mut digits: List[u64] = list.new()
+    while used > 0 {
+        let mut carry = 0u64
+        for offset in 0u64 .. used {
+            let i = used - offset - 1
+            let (q, r) = option.unwrap(int.div_wide(carry, words[i], int.widen(radix)))
+            words[i] = q
+            carry = r
+        }
+        list.push(mut digits, carry)
+        while used > 0 && words[used - 1] == 0 {
+            used -= 1
+        }
+    }
+    let mut out = string.new()
+    while let Some(d) = list.pop(mut digits) {
+        string.push_uint(mut out, d, radix, 1, '0')
+    }
+    out
+}
+
+@test
+fn parse_all_radices() {
+    let widths: List[u64] = [2, 4, 8]
+    for radix in 2u32 .. 37 {
+        for n in widths {
+            let mut s = string.new()
+            for len in 0u64 .. 101 {
+                check_parse(s, radix, n)
+                check_parse("000\(s)", radix, n)
+                check_parse("\(s)!0", radix, n)
+                string.push_uint(mut s, (len * 17 + 1) % int.widen(radix), radix, 1, '0')
+            }
+            let max = boundary(n, radix, false)
+            let over = boundary(n, radix, true)
+            check_parse(max, radix, n)
+            check_parse(over, radix, n)
+            check_parse("000\(max)", radix, n)
+            check_parse("\(max)!", radix, n)
+            check_parse("\(over)!", radix, n)
+            check_parse("0香", radix, n)
+        }
+    }
+}
