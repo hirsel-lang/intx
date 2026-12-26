@@ -26,26 +26,81 @@ fn mul_add(x: u64, y: u64, addend: u64) -> (u64, u64) noalloc {
     (low, int.add_carry(hi, 0, low < lo).0)
 }
 
-pkg fn product(a: Words, b: Words, n: u64) -> Product noalloc {
-    let mut p = EMPTY
-    let mut carry = 0u64
-    for j in 0u64 .. n {
-        let (low, high) = mul_add(a.w[0], b.w[j], carry)
-        p.w[j] = low
-        carry = high
+fn mul_add2(x: u64, y: u64, acc: u64, carry: u64) -> (u64, u64) noalloc {
+    let (sum, upper) = mul_add(x, y, acc)
+    let low = int.wrapping_add(sum, carry)
+    (low, int.add_carry(upper, 0, low < sum).0)
+}
+
+cold fn product_sparse(a: Words, b: Words, n: u64) -> Product noalloc {
+    let mut na = n
+    while na > 0 && a.w[na - 1] == 0 {
+        na -= 1
     }
-    p.w[n] = carry
-    for i in 1u64 .. n {
+    let mut nb = n
+    while nb > 0 && b.w[nb - 1] == 0 {
+        nb -= 1
+    }
+    let mut p = EMPTY
+    if na == 0 || nb == 0 {
+        return p
+    }
+    let mut carry = 0u64
+    let a0 = a.w[0]
+    if a0 != 0 {
+        for j in 0u64 .. nb {
+            let (low, high) = mul_add(a0, b.w[j], carry)
+            p.w[j] = low
+            carry = high
+        }
+        p.w[nb] = carry
+    }
+    for i in 1u64 .. na {
+        let ai = a.w[i]
+        if ai == 0 {
+            continue
+        }
         carry = 0
-        for j in 0u64 .. n {
-            let (sum, upper) = mul_add(a.w[i], b.w[j], p.w[i + j])
+        for j in 0u64 .. nb {
+            let (sum, upper) = mul_add(ai, b.w[j], p.w[i + j])
             let low = int.wrapping_add(sum, carry)
             p.w[i + j] = low
             carry = int.add_carry(upper, 0, low < sum).0
         }
-        p.w[i + n] = carry
+        p.w[i + nb] = carry
     }
     p
+}
+
+pkg fn product(a: Words, b: Words, n: u64) -> Product noalloc {
+    if n != 4 || (a.w[2] | a.w[3]) == 0 || (b.w[2] | b.w[3]) == 0 {
+        return product_sparse(a, b, n)
+    }
+    let a0 = a.w[0]
+    let a1 = a.w[1]
+    let a2 = a.w[2]
+    let a3 = a.w[3]
+    let b0 = b.w[0]
+    let b1 = b.w[1]
+    let b2 = b.w[2]
+    let b3 = b.w[3]
+    let (c0, p0) = int.mul_wide(a0, b0)
+    let (p1, c1) = mul_add(a0, b1, c0)
+    let (p2, c2) = mul_add(a0, b2, c1)
+    let (p3, p4) = mul_add(a0, b3, c2)
+    let (p1, c0) = mul_add(a1, b0, p1)
+    let (p2, c1) = mul_add2(a1, b1, p2, c0)
+    let (p3, c2) = mul_add2(a1, b2, p3, c1)
+    let (p4, p5) = mul_add2(a1, b3, p4, c2)
+    let (p2, c0) = mul_add(a2, b0, p2)
+    let (p3, c1) = mul_add2(a2, b1, p3, c0)
+    let (p4, c2) = mul_add2(a2, b2, p4, c1)
+    let (p5, p6) = mul_add2(a2, b3, p5, c2)
+    let (p3, c0) = mul_add(a3, b0, p3)
+    let (p4, c1) = mul_add2(a3, b1, p4, c0)
+    let (p5, c2) = mul_add2(a3, b2, p5, c1)
+    let (p6, p7) = mul_add2(a3, b3, p6, c2)
+    Product(w: [p0, p1, p2, p3, p4, p5, p6, p7, 0])
 }
 
 pkg fn split(p: Product, n: u64) -> (Words, bool) noalloc {
@@ -339,30 +394,61 @@ pkg fn parse(s: String, radix: u32, n: u64) -> Result[Words, intx.Error] noalloc
     Ok(Words(w: [a.w[0], a.w[1], a.w[2], a.w[3]]))
 }
 
+fn divide_decimal_chunk(mut u: Product, m: u64) -> u64 noalloc {
+    let base = 10000000000000000000u64
+    let top = u.w[m - 1]
+    let mut r = if top >= base {
+        u.w[m - 1] = 1
+        top - base
+    } else {
+        u.w[m - 1] = 0
+        top
+    }
+    for step in 1u64 .. m {
+        let i = m - 1 - step
+        let (q, rem) = option.unwrap(int.div_wide(r, u.w[i], base))
+        u.w[i] = q
+        r = rem
+    }
+    r
+}
+
 pkg fn decimal(a: Words) -> String {
-    let mut p = extend(a)
-    let mut chunks: Inline[u64, 5] = [0; 5]
+    if (a.w[1] | a.w[2] | a.w[3]) == 0 {
+        if a.w[0] == 0 {
+            return "0"
+        }
+        let mut out = string.with_capacity(20)
+        string.push_uint(mut out, a.w[0], 10, 0, '0')
+        return out
+    }
+    let mut p = Product(w: [a.w[0], a.w[1], a.w[2], a.w[3], 0, 0, 0, 0, 0])
+    let mut chunks: Inline[u64, 4] = [0; 4]
     let mut count = 0u64
-    let mut m = length(a)
-    while m > 0 {
-        chunks[count] = divide_word(mut p, m, 10000000000000000000)
+    let mut m: u64 = if a.w[3] != 0 {
+        4
+    } else if a.w[2] != 0 {
+        3
+    } else {
+        2
+    }
+    while m > 1 {
+        chunks[count] = divide_decimal_chunk(mut p, m)
         count += 1
         while m > 0 && p.w[m - 1] == 0 {
             m -= 1
         }
     }
-    if count == 0 {
-        return "0"
+    let cap: u64 = if count == 4 {
+        78
+    } else {
+        19 * count + 20
     }
-    let mut out = string.with_capacity(19 * count)
+    let mut out = string.with_capacity(cap)
+    string.push_uint(mut out, p.w[0], 10, 0, '0')
     while count > 0 {
         count -= 1
-        let width: u64 = if string.byte_len(out) == 0 {
-            0
-        } else {
-            19
-        }
-        string.push_uint(mut out, chunks[count], 10, width, '0')
+        string.push_uint(mut out, chunks[count], 10, 19, '0')
     }
     out
 }
