@@ -319,23 +319,31 @@ fn div_u128_by_u64_rem_fast(a: U128, d: u64) -> (U128, u64) noalloc {
 // The top pair can overestimate by at most two. If the leading words match,
 // cap the trial at MAX and retain the extra bit of the trial remainder.
 fn divide_digit(prefix: U128, next: u64, divisor: U128) -> (u64, U128) noalloc {
-    let (trial, rem, extra) = if prefix.hi == divisor.hi {
-        let (r, carry) = int.add_carry(prefix.lo, divisor.hi, false)
-        (int.U64_MAX, r, carry)
+    let mut trial = int.U64_MAX
+    let mut rem = prefix.lo
+    let mut extra = false
+    if prefix.hi == divisor.hi {
+        rem = int.wrapping_add(prefix.lo, divisor.hi)
+        extra = rem < prefix.lo
     } else {
         let (q, r) = option.unwrap(int.div_wide(prefix.hi, prefix.lo, divisor.hi))
-        (q, r, false)
+        trial = q
+        rem = r
     }
     let (hi, lo) = int.mul_wide(trial, divisor.lo)
-    let (diff, borrow) = sub_borrow(U128(hi: rem, lo: next), U128(hi: hi, lo: lo), false)
-    if extra || !borrow {
-        return (trial, diff)
+    let diff_lo = int.wrapping_sub(next, lo)
+    let diff_hi = int.sub_borrow(rem, hi, next < lo).0
+    if diff_hi <= rem || extra {
+        return (trial, U128(hi: diff_hi, lo: diff_lo))
     }
-    let (once, crossed) = add_carry(diff, divisor, false)
-    if crossed {
-        return (trial - 1, once)
+    let once_lo = int.wrapping_add(diff_lo, divisor.lo)
+    let once_hi = int.add_carry(diff_hi, divisor.hi, once_lo < diff_lo).0
+    if once_hi <= diff_hi {
+        return (trial - 1, U128(hi: once_hi, lo: once_lo))
     }
-    (trial - 2, wrapping_add(once, divisor))
+    let twice_lo = int.wrapping_add(once_lo, divisor.lo)
+    let twice_hi = int.add_carry(once_hi, divisor.hi, twice_lo < once_lo).0
+    (trial - 2, U128(hi: twice_hi, lo: twice_lo))
 }
 
 cold fn div_u128_by_wide_q(a: U128, b: U128) -> U128 noalloc {
@@ -424,7 +432,7 @@ pub fn checked_rem(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {
     Ok(r)
 }
 
-fn round_up_u64(mode: intx.Rounding, odd: bool, r: u64, d: u64) -> bool noalloc {
+pkg fn round_up_u64(mode: intx.Rounding, odd: bool, r: u64, d: u64) -> bool noalloc {
     if mode == Floor || r == 0 {
         return false
     }

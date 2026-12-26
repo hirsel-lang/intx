@@ -67,7 +67,30 @@ pub fn mul(
     b: FixedU128,
     mode: intx.Rounding,
 ) -> Result[FixedU128, intx.Error] noalloc {
-    mul_div(a, b, ONE, mode)
+    let (top, bottom) = u128.mul_full(a.raw, b.raw)
+    if top.hi != 0 || top.lo >= SCALE {
+        return Error(Overflow)
+    }
+    let shifted_hi = (top.lo << 4) | (bottom.hi >> 60)
+    let shifted_lo = (bottom.hi << 4) | (bottom.lo >> 60)
+    let reciprocal_hi = 2820903858849102350u64
+    let reciprocal_lo = 8502343496119041950u64
+    let (hi, lo) = int.mul_wide(shifted_hi, reciprocal_hi)
+    let cross = int.mul_wide(shifted_lo, reciprocal_hi).0
+        + int.mul_wide(shifted_hi, reciprocal_lo).0
+    let (sum, carry) = int.add_carry(lo, shifted_lo, false)
+    let upper = int.add_carry(hi, shifted_hi, carry).0
+    let estimate_lo = int.wrapping_add(sum, cross)
+    let residual = int.wrapping_sub(bottom.lo, int.wrapping_mul(estimate_lo, SCALE))
+    let residual_reciprocal = 10633823966279326984u64
+    let correction = int.mul_wide(residual, residual_reciprocal).0 >> 59
+    let r = int.wrapping_sub(residual, int.wrapping_mul(correction, SCALE))
+    let (q_lo, next) = int.add_carry(sum, cross + correction, false)
+    let q = u128.U128(hi: int.add_carry(upper, 0, next).0, lo: q_lo)
+    if u128.round_up_u64(mode, (q_lo & 1) != 0, r, SCALE) {
+        return Ok(from_raw(u128.checked_add(q, u128.ONE)?))
+    }
+    Ok(from_raw(q))
 }
 
 pub fn div(
