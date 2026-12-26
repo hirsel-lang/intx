@@ -229,11 +229,7 @@ pkg fn mul_full(a: U128, b: U128) -> (U128, U128) noalloc {
         let (lo_hi, lo_lo) = int.mul_wide(a.lo, b.lo)
         let (cr_hi, cr_lo) = int.mul_wide(hi_limb, lo_other)
         let mid = int.wrapping_add(lo_hi, cr_lo)
-        let top = if mid < lo_hi {
-            int.wrapping_add(cr_hi, 1)
-        } else {
-            cr_hi
-        }
+        let top = int.add_carry(cr_hi, 0, mid < lo_hi).0
         return (U128(hi: 0, lo: top), U128(hi: mid, lo: lo_lo))
     }
     let (hi0, lo0) = int.mul_wide(a.lo, b.lo)
@@ -241,30 +237,14 @@ pkg fn mul_full(a: U128, b: U128) -> (U128, U128) noalloc {
     let (hi2, lo2) = int.mul_wide(a.lo, b.hi)
     let (hi3, lo3) = int.mul_wide(a.hi, b.hi)
     let s1 = int.wrapping_add(hi0, lo1)
-    let mut c1 = if s1 < hi0 {
-        1u64
-    } else {
-        0u64
-    }
+    let t1 = int.add_carry(hi1, 0, s1 < hi0).0
     let w1 = int.wrapping_add(s1, lo2)
-    if w1 < s1 {
-        c1 = int.wrapping_add(c1, 1)
-    }
-    let s2 = int.wrapping_add(hi1, hi2)
-    let mut c2 = if s2 < hi1 {
-        1u64
-    } else {
-        0u64
-    }
-    let t2 = int.wrapping_add(s2, lo3)
-    if t2 < s2 {
-        c2 = int.wrapping_add(c2, 1)
-    }
-    let w2 = int.wrapping_add(t2, c1)
-    if w2 < t2 {
-        c2 = int.wrapping_add(c2, 1)
-    }
-    (U128(hi: int.wrapping_add(hi3, c2), lo: w2), U128(hi: w1, lo: lo0))
+    let t2 = int.add_carry(hi2, 0, w1 < s1).0
+    let s2 = int.wrapping_add(lo3, t1)
+    let s3 = int.add_carry(hi3, 0, s2 < lo3).0
+    let w2 = int.wrapping_add(s2, t2)
+    let w3 = int.add_carry(s3, 0, w2 < s2).0
+    (U128(hi: w3, lo: w2), U128(hi: w1, lo: lo0))
 }
 
 pub fn checked_mul(a: U128, b: U128) -> Result[U128, intx.Error] noalloc {

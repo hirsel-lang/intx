@@ -20,30 +20,28 @@ pkg fn extend(a: Words) -> Product noalloc {
     p
 }
 
-// x*y + addend + carry <= (2^64 - 1)^2 + 2*(2^64 - 1) = 2^128 - 1.
-// Because hi <= 2^64 - 2 and lo <= 1 whenever hi == 2^64 - 2, hi + carries < 2^64.
-fn mac(x: u64, y: u64, addend: u64, carry: u64) -> (u64, u64) noalloc {
+fn mul_add(x: u64, y: u64, addend: u64) -> (u64, u64) noalloc {
     let (hi, lo) = int.mul_wide(x, y)
-    let a = int.wrapping_add(lo, addend)
-    let b = int.wrapping_add(a, carry)
-    let mut high = hi
-    if a < lo {
-        high = int.wrapping_add(high, 1)
-    }
-    if b < a {
-        high = int.wrapping_add(high, 1)
-    }
-    (b, high)
+    let low = int.wrapping_add(lo, addend)
+    (low, int.add_carry(hi, 0, low < lo).0)
 }
 
 pkg fn product(a: Words, b: Words, n: u64) -> Product noalloc {
     let mut p = EMPTY
-    for i in 0u64 .. n {
-        let mut carry = 0u64
+    let mut carry = 0u64
+    for j in 0u64 .. n {
+        let (low, high) = mul_add(a.w[0], b.w[j], carry)
+        p.w[j] = low
+        carry = high
+    }
+    p.w[n] = carry
+    for i in 1u64 .. n {
+        carry = 0
         for j in 0u64 .. n {
-            let (low, high) = mac(a.w[i], b.w[j], p.w[i + j], carry)
+            let (sum, upper) = mul_add(a.w[i], b.w[j], p.w[i + j])
+            let low = int.wrapping_add(sum, carry)
             p.w[i + j] = low
-            carry = high
+            carry = int.add_carry(upper, 0, low < sum).0
         }
         p.w[i + n] = carry
     }
@@ -94,7 +92,7 @@ fn digit(mut u: Product, j: u64, v: Words, n: u64) -> u64 noalloc {
     let mut carry = 0u64
     let mut borrow = false
     for i in 0u64 .. n {
-        let (low, high) = mac(q, v.w[i], 0, carry)
+        let (low, high) = mul_add(q, v.w[i], carry)
         let (diff, next) = int.sub_borrow(u.w[j + i], low, borrow)
         u.w[j + i] = diff
         carry = high
@@ -119,29 +117,45 @@ fn digit(mut u: Product, j: u64, v: Words, n: u64) -> u64 noalloc {
 }
 
 pkg fn divide(p: Product, d: Words, width: u64) -> Result[(Words, Words), intx.Error] noalloc {
+    let mut u = p
+    divide_in_place(mut u, d, width)
+}
+
+fn divide_in_place(
+    mut u: Product,
+    d: Words,
+    width: u64,
+) -> Result[(Words, Words), intx.Error] noalloc {
     let n = length(d)
     if n == 0 {
         return Error(DivisionByZero)
     }
-    let mut u = p
     let mut m = width * 2
     while m > 0 && u.w[m - 1] == 0 {
         m -= 1
     }
     if m < n {
-        let (low, _) = split(p, width)
+        let (low, _) = split(u, width)
         return Ok((ZERO, low))
     }
     if m > n + width {
         return Error(Overflow)
     }
+    let mut digits = m - n + 1
+    if digits > width {
+        let mut i = n
+        while i > 0 && u.w[width + i - 1] == d.w[i - 1] {
+            i -= 1
+        }
+        if i == 0 || u.w[width + i - 1] > d.w[i - 1] {
+            return Error(Overflow)
+        }
+        digits = width
+    }
     let mut r = ZERO
     if n == 1 {
         r.w[0] = divide_word(mut u, m, d.w[0])
-        let (q, overflow) = split(u, width)
-        if overflow {
-            return Error(Overflow)
-        }
+        let (q, _) = split(u, width)
         return Ok((q, r))
     }
     let mut v = d
@@ -162,14 +176,9 @@ pkg fn divide(p: Product, d: Words, width: u64) -> Result[(Words, Words), intx.E
         u.w[m] = carry
     }
     let mut q = ZERO
-    for k in 0u64 .. m - n + 1 {
-        let j = m - n - k
-        let next = digit(mut u, j, v, n)
-        if j < width {
-            q.w[j] = next
-        } else if next != 0 {
-            return Error(Overflow)
-        }
+    for k in 0u64 .. digits {
+        let j = digits - 1 - k
+        q.w[j] = digit(mut u, j, v, n)
     }
     for i in 0u64 .. n {
         r.w[i] = u.w[i] >> shift
@@ -208,7 +217,8 @@ pkg fn mul_div(
     n: u64,
     mode: intx.Rounding,
 ) -> Result[Words, intx.Error] noalloc {
-    let (base, r) = divide(product(a, b, n), d, n)?
+    let mut p = product(a, b, n)
+    let (base, r) = divide_in_place(mut p, d, n)?
     if !round_up(mode, (base.w[0] & 1) != 0, r, d) {
         return Ok(base)
     }
@@ -275,7 +285,7 @@ fn append_chunk(mut a: Product, n: u64, power: u64, chunk: u64) -> Result[(), in
         }
     } else {
         for i in 0u64 .. n {
-            let (low, high) = mac(a.w[i], power, 0, carry)
+            let (low, high) = mul_add(a.w[i], power, carry)
             a.w[i] = low
             carry = high
         }

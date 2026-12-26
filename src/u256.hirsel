@@ -267,6 +267,9 @@ pub fn saturating_mul(a: U256, b: U256) -> U256 noalloc {
 }
 
 cold fn div_rem_wide(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
+    if a.hi.hi >> 1 < b.hi.hi {
+        return Ok((ONE, wrapping_sub(a, b)))
+    }
     let (q, r) = limbs.divide(limbs.extend(words(a)), words(b), 4)?
     Ok((pack(q), pack(r)))
 }
