@@ -306,7 +306,7 @@ pub fn mul_div(a: I128, b: I128, d: I128, mode: intx.Rounding) -> Result[I128, i
         match mode {
             Floor => Ceil,
             Ceil => Floor,
-            _ => mode
+            intx.HalfEven | intx.HalfUp => mode
         }
     } else {
         mode
