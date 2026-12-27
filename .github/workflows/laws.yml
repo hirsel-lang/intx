@@ -50,3 +50,4 @@ jobs:
         hirsel.ai/intx@1/laws/wide_product_digit_corrections
         hirsel.ai/intx@1/laws/wide_division_normalization_and_fit
         hirsel.ai/intx@1/laws/word_product_quotient_and_carry
+        hirsel.ai/intx@1/laws/parse_all_radices
