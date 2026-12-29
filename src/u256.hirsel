@@ -254,9 +254,29 @@ pub fn checked_mul(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
 }
 
 pub fn wrapping_mul(a: U256, b: U256) -> U256 noalloc {
-    let (lo_hi, lo_lo) = u128.mul_full(a.lo, b.lo)
-    let cross = u128.wrapping_add(u128.wrapping_mul(a.hi, b.lo), u128.wrapping_mul(a.lo, b.hi))
-    U256(hi: u128.wrapping_add(lo_hi, cross), lo: lo_lo)
+    let (h00, w0) = int.mul_wide(a.lo.lo, b.lo.lo)
+    let (h10, l10) = int.mul_wide(a.lo.hi, b.lo.lo)
+    let (h20, l20) = int.mul_wide(a.hi.lo, b.lo.lo)
+    let (r1, c1) = int.add_carry(h00, l10, false)
+    let (r2, c2) = int.add_carry(h10, l20, c1)
+    let r3 = int.add_carry(h20, int.wrapping_mul(a.hi.hi, b.lo.lo), c2).0
+
+    let (h01, l01) = int.mul_wide(a.lo.lo, b.lo.hi)
+    let (h11, l11) = int.mul_wide(a.lo.hi, b.lo.hi)
+    let (s2, c3) = int.add_carry(h01, l11, false)
+    let s3 = int.add_carry(h11, int.wrapping_mul(a.hi.lo, b.lo.hi), c3).0
+    let (w1, c4) = int.add_carry(r1, l01, false)
+    let (t2, c5) = int.add_carry(r2, s2, c4)
+    let t3 = int.add_carry(r3, s3, c5).0
+
+    let (h02, l02) = int.mul_wide(a.lo.lo, b.hi.lo)
+    let last = int.wrapping_add(
+        int.wrapping_mul(a.lo.hi, b.hi.lo),
+        int.wrapping_mul(a.lo.lo, b.hi.hi),
+    )
+    let (w2, c6) = int.add_carry(t2, l02, false)
+    let w3 = int.add_carry(t3, int.wrapping_add(h02, last), c6).0
+    U256(hi: u128.U128(hi: w3, lo: w2), lo: u128.U128(hi: w1, lo: w0))
 }
 
 pub fn saturating_mul(a: U256, b: U256) -> U256 noalloc {
