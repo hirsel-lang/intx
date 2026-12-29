@@ -302,49 +302,30 @@ cold fn div_fallback(a: U256, b: U256) -> (U256, U256) noalloc {
     (pack(q), pack(r))
 }
 
-// Normalize the leading pair for the final base-2^64 quotient digit.
-// The normalized estimate can overshoot by at most two.
-fn div_last(high: u64, a: U256, b: U256) -> (U256, U256) noalloc {
-    let k: u64 = int.widen(int.leading_zeros(b.hi.lo))
-    let mut hi = a.hi.hi
-    let mut lo = a.hi.lo
-    let mut top = b.hi.lo
-    if k != 0 {
-        hi = (hi << k) | (lo >> (64 - k))
-        lo = (lo << k) | (a.lo.hi >> (64 - k))
-        top = (top << k) | (b.lo.hi >> (64 - k))
+// Normalized 3-by-2 division with high < top. Mask the first add-back.
+// The second is needed only if the first did not carry out of the pair.
+fn divide_pair_digit(
+    high: u64,
+    low: u64,
+    word: u64,
+    top: u64,
+    next: u64,
+) -> (u64, u64, u64) noalloc {
+    let (trial, rem) = option.unwrap(int.div_wide(high, low, top))
+    let (h, l) = int.mul_wide(trial, next)
+    let (a, borrow) = int.sub_borrow(word, l, false)
+    let b = int.sub_borrow(rem, h, borrow).0
+    let mask = int.sub_borrow(0u64, 0, b > rem).0
+    let q = int.wrapping_add(trial, mask)
+    let m0 = next & mask
+    let m1 = top & mask
+    let (x, carry) = int.add_carry(a, m0, false)
+    let y = int.add_carry(b, m1, carry).0
+    if y > b {
+        let (z0, c) = int.add_carry(x, next, false)
+        return (int.wrapping_sub(q, 1), int.add_carry(y, top, c).0, z0)
     }
-    let mut q = if hi == top {
-        int.U64_MAX
-    } else {
-        option.unwrap(int.div_wide(hi, lo, top)).0
-    }
-    let (h0, l0) = int.mul_wide(q, b.lo.lo)
-    let (h1, l1) = int.mul_wide(q, b.lo.hi)
-    let (h2, l2) = int.mul_wide(q, b.hi.lo)
-    let (p1, c1) = int.add_carry(h0, l1, false)
-    let (p2, c2) = int.add_carry(h1, l2, c1)
-    let p3 = int.add_carry(h2, 0, c2).0
-    let product = U256(hi: u128.U128(hi: p3, lo: p2), lo: u128.U128(hi: p1, lo: l0))
-    let (initial, negative) = sub_borrow(a, product, false)
-    let mut rem = initial
-    let mut short = negative
-    while short {
-        q -= 1
-        let (sum, carry) = add_carry(rem, b, false)
-        rem = sum
-        short = !carry
-    }
-    (U256(hi: u128.ZERO, lo: u128.U128(hi: high, lo: q)), rem)
-}
-
-cold fn mul_div_wide(
-    a: U256,
-    b: U256,
-    d: U256,
-    mode: intx.Rounding,
-) -> Result[U256, intx.Error] noalloc {
-    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 4, mode)?))
+    (q, y, x)
 }
 
 pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
@@ -355,9 +336,32 @@ pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
             }
             return Ok(div_word(a, b.lo.lo))
         }
-        let (upper, rem) = u128.div_rem(a.hi, b.lo)?
-        let (lower, r) = u128.div_product(rem, a.lo, b.lo)
-        return Ok((U256(hi: upper, lo: lower), U256(hi: u128.ZERO, lo: r)))
+        let (upper, rem) = option.unwrap(int.div_wide(0, a.hi.hi, b.lo.hi))
+        let (h, l) = int.mul_wide(upper, b.lo.lo)
+        let (x2, borrow) = int.sub_borrow(a.hi.lo, l, false)
+        let x3 = int.sub_borrow(rem, h, borrow).0
+        if x3 > rem {
+            return Ok(div_fallback(a, b))
+        }
+        let s = int.widen::[u32, u64](int.leading_zeros(b.lo.hi)) & 63
+        let t = s ^ 63
+        let d1 = (b.lo.hi << s) | ((b.lo.lo >> 1) >> t)
+        let d0 = b.lo.lo << s
+        // x3 <= rem < b.lo.hi, so u3 < d1 even after normalization.
+        let u3 = (x3 << s) | ((x2 >> 1) >> t)
+        let u2 = (x2 << s) | ((a.lo.hi >> 1) >> t)
+        let u1 = (a.lo.hi << s) | ((a.lo.lo >> 1) >> t)
+        let u0 = a.lo.lo << s
+        let (q1, y1, y0) = divide_pair_digit(u3, u2, u1, d1, d0)
+        if y1 == d1 {
+            return Ok(div_fallback(a, b))
+        }
+        let (q0, z1, z0) = divide_pair_digit(y1, y0, u0, d1, d0)
+        let r = u128.U128(hi: z1 >> s, lo: (z0 >> s) | ((z1 << 1) << t))
+        return Ok((
+            U256(hi: u128.U128(hi: 0, lo: upper), lo: u128.U128(hi: q1, lo: q0)),
+            U256(hi: u128.ZERO, lo: r),
+        ))
     }
     if a.hi.hi < b.hi.hi {
         return Ok((ZERO, a))
@@ -376,29 +380,68 @@ pub fn div_rem(a: U256, b: U256) -> Result[(U256, U256), intx.Error] noalloc {
         let (r0, b0) = int.sub_borrow(a.lo.lo, l0, false)
         let (r1, b1) = int.sub_borrow(a.lo.hi, p1, b0)
         let (r2, b2) = int.sub_borrow(a.hi.lo, p2, b1)
-        let (r3, negative) = int.sub_borrow(r, p3, b2)
-        if !negative {
+        let r3 = int.sub_borrow(r, p3, b2).0
+        if r3 <= r {
             return Ok((
                 U256(hi: u128.ZERO, lo: u128.U128(hi: 0, lo: q)),
                 U256(hi: u128.U128(hi: r3, lo: r2), lo: u128.U128(hi: r1, lo: r0)),
             ))
         }
     } else {
-        let (q, r) = option.unwrap(int.div_wide(0, a.hi.hi, b.hi.lo))
-        let (h0, l0) = int.mul_wide(q, b.lo.lo)
-        let (h1, l1) = int.mul_wide(q, b.lo.hi)
+        let (upper, rem) = option.unwrap(int.div_wide(0, a.hi.hi, b.hi.lo))
+        let (h0, l0) = int.mul_wide(upper, b.lo.lo)
+        let (h1, l1) = int.mul_wide(upper, b.lo.hi)
         let (p1, c1) = int.add_carry(h0, l1, false)
         let p2 = int.add_carry(h1, 0, c1).0
-        let (r0, b0) = int.sub_borrow(a.lo.hi, l0, false)
-        let (r1, b1) = int.sub_borrow(a.hi.lo, p1, b0)
-        let (r2, negative) = int.sub_borrow(r, p2, b1)
-        if !negative {
-            return Ok(div_last(
-                q,
-                U256(hi: u128.U128(hi: r2, lo: r1), lo: u128.U128(hi: r0, lo: a.lo.lo)),
-                b,
-            ))
+        let (x1, b0) = int.sub_borrow(a.lo.hi, l0, false)
+        let (x2, b1) = int.sub_borrow(a.hi.lo, p1, b0)
+        let x3 = int.sub_borrow(rem, p2, b1).0
+        if x3 > rem {
+            return Ok(div_fallback(a, b))
         }
+        let s = int.widen::[u32, u64](int.leading_zeros(b.hi.lo)) & 63
+        let t = s ^ 63
+        let hi = (x3 << s) | ((x2 >> 1) >> t)
+        let lo = (x2 << s) | ((x1 >> 1) >> t)
+        let top = (b.hi.lo << s) | ((b.lo.hi >> 1) >> t)
+        let mut q = option.unwrap(int.div_wide(hi, lo, top)).0
+        let (h0, l0) = int.mul_wide(q, b.lo.lo)
+        let (h1, l1) = int.mul_wide(q, b.lo.hi)
+        let (h2, l2) = int.mul_wide(q, b.hi.lo)
+        let (p1, c1) = int.add_carry(h0, l1, false)
+        let (p2, c2) = int.add_carry(h1, l2, c1)
+        let p3 = int.add_carry(h2, 0, c2).0
+        let (y0, b0) = int.sub_borrow(a.lo.lo, l0, false)
+        let (y1, b1) = int.sub_borrow(x1, p1, b0)
+        let (y2, b2) = int.sub_borrow(x2, p2, b1)
+        let y3 = int.sub_borrow(x3, p3, b2).0
+        // A normalized estimate can be high by one or two. The true
+        // remainder fits three words, so y3 is zero or a sign extension.
+        let mask = int.wrapping_sub(0u64, y3 >> 63)
+        q = int.wrapping_add(q, mask)
+        let m0 = b.lo.lo & mask
+        let m1 = b.lo.hi & mask
+        let m2 = b.hi.lo & mask
+        let (z0, c0) = int.add_carry(y0, m0, false)
+        let (z1, c1) = int.add_carry(y1, m1, c0)
+        let (z2, c2) = int.add_carry(y2, m2, c1)
+        let r3 = int.add_carry(y3, 0, c2).0
+        let mut r0 = z0
+        let mut r1 = z1
+        let mut r2 = z2
+        if r3 != 0 {
+            q = int.wrapping_sub(q, 1)
+            let (z0, c0) = int.add_carry(r0, b.lo.lo, false)
+            let (z1, c1) = int.add_carry(r1, b.lo.hi, c0)
+            let z2 = int.add_carry(r2, b.hi.lo, c1).0
+            r0 = z0
+            r1 = z1
+            r2 = z2
+        }
+        return Ok((
+            U256(hi: u128.ZERO, lo: u128.U128(hi: upper, lo: q)),
+            U256(hi: u128.U128(hi: 0, lo: r2), lo: u128.U128(hi: r1, lo: r0)),
+        ))
     }
     Ok(div_fallback(a, b))
 }
@@ -431,13 +474,185 @@ pub fn checked_rem(a: U256, b: U256) -> Result[U256, intx.Error] noalloc {
     Ok(r)
 }
 
+// The top-word remainder check in mul_div permits a reciprocal one
+// above the exact 3-by-2 inverse. See DIVISION.md for the error bounds.
+fn reciprocal(top: u64, next: u64) -> u64 noalloc {
+    let (trial, r) = option.unwrap(int.div_wide(~top, ~next, top))
+    let (h, _) = int.mul_wide(trial, next)
+    int.sub_borrow(trial, 0, r < h).0
+}
+
+fn mul_add2(x: u64, y: u64, acc: u64, carry: u64) -> (u64, u64) noalloc {
+    let (h, l) = int.mul_wide(x, y)
+    let (sum, c) = int.add_carry(l, acc, false)
+    let upper = int.add_carry(h, 0, c).0
+    let (low, c) = int.add_carry(sum, carry, false)
+    (low, int.add_carry(upper, 0, c).0)
+}
+
 /// Round the exact 512-bit product divided by d, checking only the final quotient.
 pub fn mul_div(a: U256, b: U256, d: U256, mode: intx.Rounding) -> Result[U256, intx.Error] noalloc {
+    if d.hi.hi == 0 {
+        return mul_div_generic(a, b, d, mode)
+    }
+    let a0 = a.lo.lo
+    let a1 = a.lo.hi
+    let a2 = a.hi.lo
+    let a3 = a.hi.hi
+    let b0 = b.lo.lo
+    let b1 = b.lo.hi
+    let b2 = b.hi.lo
+    let b3 = b.hi.hi
+    let (c0, p0) = int.mul_wide(a0, b0)
+    let (p1, c1) = limbs.mul_add(a0, b1, c0)
+    let (p2, c2) = limbs.mul_add(a0, b2, c1)
+    let (p3, p4) = limbs.mul_add(a0, b3, c2)
+    let (p1, c0) = limbs.mul_add(a1, b0, p1)
+    let (p2, c1) = mul_add2(a1, b1, p2, c0)
+    let (p3, c2) = mul_add2(a1, b2, p3, c1)
+    let (p4, p5) = mul_add2(a1, b3, p4, c2)
+    let (p2, c0) = limbs.mul_add(a2, b0, p2)
+    let (p3, c1) = mul_add2(a2, b1, p3, c0)
+    let (p4, c2) = mul_add2(a2, b2, p4, c1)
+    let (p5, p6) = mul_add2(a2, b3, p5, c2)
+    let (p3, c0) = limbs.mul_add(a3, b0, p3)
+    let (p4, c1) = mul_add2(a3, b1, p4, c0)
+    let (p5, c2) = mul_add2(a3, b2, p5, c1)
+    let (p6, p7) = mul_add2(a3, b3, p6, c2)
+    if p7 > d.hi.hi
+        || (
+            p7 == d.hi.hi
+                && (
+                    p6 > d.hi.lo
+                        || (p6 == d.hi.lo && (p5 > d.lo.hi || (p5 == d.lo.hi && p4 >= d.lo.lo)))
+                )
+        ) {
+        return Error(Overflow)
+    }
+    let s = int.widen::[u32, u64](int.leading_zeros(d.hi.hi)) & 63
+    let t = s ^ 63
+    let v3 = (d.hi.hi << s) | ((d.hi.lo >> 1) >> t)
+    let v2 = (d.hi.lo << s) | ((d.lo.hi >> 1) >> t)
+    // Keep at least 2^-31 of the normalized range above the divisor.
+    // Closer to the limit a negative residual can wrap below v3.
+    if v3 >= 0xfffffffe00000000 {
+        return mul_div_generic(a, b, d, mode)
+    }
+    let inv = reciprocal(v3, v2)
+    let v1 = (d.lo.hi << s) | ((d.lo.lo >> 1) >> t)
+    let v0 = d.lo.lo << s
+    // Shift one bit separately so a zero normalization shift is valid.
+    let u7 = (p7 << s) | ((p6 >> 1) >> t)
+    let u6 = (p6 << s) | ((p5 >> 1) >> t)
+    let u5 = (p5 << s) | ((p4 >> 1) >> t)
+    let u4 = (p4 << s) | ((p3 >> 1) >> t)
+    let u3 = (p3 << s) | ((p2 >> 1) >> t)
+    let u2 = (p2 << s) | ((p1 >> 1) >> t)
+    let u1 = (p1 << s) | ((p0 >> 1) >> t)
+    let u0 = p0 << s
+    // Four low dividend words enter the remainder in turn. Each vacated
+    // word takes a quotient digit. Rounding uses the normalized remainder.
+    let mut r3 = u7
+    let mut r2 = u6
+    let mut r1 = u5
+    let mut r0 = u4
+    let mut q3 = u3
+    let mut q2 = u2
+    let mut q1 = u1
+    let mut q0 = u0
+    for _ in 0u64 .. 4 {
+        let (h, l) = int.mul_wide(inv, r3)
+        let (bound, c) = int.add_carry(l, r2, false)
+        let approx = int.add_carry(h, r3, c).0
+        let upper = int.wrapping_sub(r2, int.wrapping_mul(approx, v3))
+        let (hi, lo) = int.mul_wide(approx, v2)
+        let (lo_diff, borrow) = int.sub_borrow(r1, lo, false)
+        let hi_diff = int.sub_borrow(upper, hi, borrow).0
+        let (h0, l0) = int.mul_wide(approx, v0)
+        let (h1, l1) = int.mul_wide(approx, v1)
+        let (p1, carry) = int.add_carry(h0, l1, false)
+        let p2 = int.add_carry(h1, 0, carry).0
+        let (y0, b0) = int.sub_borrow(q3, l0, false)
+        let (y1, b1) = int.sub_borrow(r0, p1, b0)
+        let (y2, b2) = int.sub_borrow(lo_diff, p2, b1)
+        let y3 = int.sub_borrow(hi_diff, 0, b2).0
+        let (z0, b0) = int.sub_borrow(y0, v0, false)
+        let (z1, b1) = int.sub_borrow(y1, v1, b0)
+        let (z2, b2) = int.sub_borrow(y2, v2, b1)
+        let z3 = int.sub_borrow(y3, v3, b2).0
+        let trial = int.add_carry(approx, 0, z3 < bound).0
+        let x0 = if z3 < bound {
+            z0
+        } else {
+            y0
+        }
+        let x1 = if z3 < bound {
+            z1
+        } else {
+            y1
+        }
+        let x2 = if z3 < bound {
+            z2
+        } else {
+            y2
+        }
+        let x3 = if z3 < bound {
+            z3
+        } else {
+            y3
+        }
+        // A wrapped negative or a quotient one too small both land here.
+        if x3 >= v3 {
+            return mul_div_generic(a, b, d, mode)
+        }
+        r3 = x3
+        r2 = x2
+        r1 = x1
+        r0 = x0
+        q3 = q2
+        q2 = q1
+        q1 = q0
+        q0 = trial
+    }
+    let up = if mode == Floor {
+        false
+    } else if mode == Ceil {
+        (r0 | r1 | r2 | r3) != 0
+    } else {
+        let twice = (r3 << 1) | (r2 >> 63)
+        if twice == v3 {
+            limbs.round_up(
+                mode,
+                (q0 & 1) != 0,
+                limbs.Words(w: [r0, r1, r2, r3]),
+                limbs.Words(w: [v0, v1, v2, v3]),
+            )
+        } else {
+            r3 >> 63 != 0 || twice > v3
+        }
+    }
+    let (q0, carry) = int.add_carry(q0, 0, up)
+    let (q1, carry) = int.add_carry(q1, 0, carry)
+    let (q2, carry) = int.add_carry(q2, 0, carry)
+    let (q3, overflow) = int.add_carry(q3, 0, carry)
+    if overflow {
+        Error(Overflow)
+    } else {
+        Ok(U256(hi: u128.U128(hi: q3, lo: q2), lo: u128.U128(hi: q1, lo: q0)))
+    }
+}
+
+cold fn mul_div_generic(
+    a: U256,
+    b: U256,
+    d: U256,
+    mode: intx.Rounding,
+) -> Result[U256, intx.Error] noalloc {
     if d == ZERO {
         return Error(DivisionByZero)
     }
     if a.hi == u128.ZERO && b.hi == u128.ZERO && d.hi == u128.ZERO && (a.lo.hi | b.lo.hi) == 0 {
         return Ok(from_u128(u128.mul_div(a.lo, b.lo, d.lo, mode)?))
     }
-    mul_div_wide(a, b, d, mode)
+    Ok(pack(limbs.mul_div(words(a), words(b), words(d), 4, mode)?))
 }

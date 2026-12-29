@@ -5,9 +5,10 @@
 The four-limb row product in `src/u256.hirsel` adapts the multiplication
 in [intx.hpp](https://github.com/chfast/intx/blob/61abddda70b3da9698dd9651dbb0f73fb74f4d88/include/intx/intx.hpp)
 to Hirsel's word and carry operations and nested integer representation.
-The full-width division in `src/limbs.hirsel` adapts its `reciprocal_3by2`
-and `udivrem_3by2` estimates to a four-limb divisor with exact long division
-for exceptional corrections.
+The full-width product division in `src/u256.hirsel` adapts its
+`reciprocal_3by2` and `udivrem_3by2` estimates to a four-limb divisor.
+It selects between two full remainders and uses long division for
+exceptional corrections.
 
 Copyright 2019 Pawel Bylica.
 Licensed under the Apache License, Version 2.0.
