@@ -1,21 +1,19 @@
 # Third-party notices
 
+The original Hirsel source in `hirsel.ai/intx` is licensed under the MIT license.
+
 ## chfast/intx
 
-The four-limb row product in `src/u256.hirsel` adapts the multiplication
-in [intx.hpp](https://github.com/chfast/intx/blob/61abddda70b3da9698dd9651dbb0f73fb74f4d88/include/intx/intx.hpp)
-to Hirsel's word and carry operations and nested integer representation.
-The full-width product division in `src/u256.hirsel` adapts its
-`reciprocal_3by2` and `udivrem_3by2` estimates to a four-limb divisor.
-It selects between two full remainders and uses long division for
-exceptional corrections.
+- **Upstream:** https://github.com/chfast/intx (`include/intx/intx.hpp`)
+- **Revision:** `61abddda70b3da9698dd9651dbb0f73fb74f4d88`
+- **Files:** `src/u256.hirsel`
+- **Status:** Changed — the four-limb row product and full-width product division (`reciprocal_3by2` and `udivrem_3by2` estimates) were ported and modified for Hirsel's word/carry operations and nested integer representation. Upstream has no `NOTICE` file.
+- **License:** Apache-2.0
 
 Copyright 2019 Pawel Bylica.
-Licensed under the Apache License, Version 2.0.
 
-```
-
-                                 Apache License
+```text
+Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 

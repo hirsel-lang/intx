@@ -1,7 +1,8 @@
 pkg_v1.Package(
     name: "hirsel.ai/intx",
     version: "1.0.0",
-    min_hirsel: "0.5.1",
+    min_hirsel: "0.6.0",
+    license: Some("MIT AND Apache-2.0"),
     description: Some("Wide integers and unsigned fixed-point arithmetic with explicit rounding."),
     charge: ChargeV1,
     sources: [
@@ -12,6 +13,7 @@ pkg_v1.Package(
         ("src/i128.hirsel", "i128"),
         ("src/fixed.hirsel", "fixed"),
     ],
+    assets: Some(["NOTICES.md"]),
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
         sources: [
