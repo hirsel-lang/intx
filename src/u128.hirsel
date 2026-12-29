@@ -310,9 +310,9 @@ fn div_u128_by_u64_q_fast(a: U128, d: u64) -> U128 noalloc {
 }
 
 fn div_u128_by_u64_rem_fast(a: U128, d: u64) -> (U128, u64) noalloc {
-    // r = a - q*d is below d, so its low word is the whole remainder.
-    let q = div_u128_by_u64_q_fast(a, d)
-    (q, int.wrapping_sub(a.lo, int.wrapping_mul(q.lo, d)))
+    let (high, top) = option.unwrap(int.div_wide(0, a.hi, d))
+    let (low, r) = option.unwrap(int.div_wide(top, a.lo, d))
+    (U128(hi: high, lo: low), r)
 }
 
 // One base-2^64 quotient digit. The divisor is normalized and prefix < divisor.
@@ -376,17 +376,17 @@ fn div_u128_by_wide(a: U128, b: U128) -> (U128, U128) noalloc {
 
 // The high half is smaller than d, so normalization cannot lose a bit.
 // The two digits consume exactly the two words of the low half.
-fn div_product(hi: U128, lo: U128, d: U128) -> (U128, U128) noalloc {
+pkg fn div_product(hi: U128, lo: U128, d: U128) -> (U128, U128) noalloc {
     let k = int.leading_zeros(d.hi)
     let mut prefix = hi
     let mut low = lo
     let mut divisor = d
     if k != 0 {
-        prefix = shl(hi, k)
-        let shift: u64 = int.widen(k)
-        prefix.lo |= lo.hi >> (64 - shift)
-        low = shl(lo, k)
-        divisor = shl(d, k)
+        let s: u64 = int.widen(k)
+        let t = 64 - s
+        prefix = U128(hi: (hi.hi << s) | (hi.lo >> t), lo: (hi.lo << s) | (lo.hi >> t))
+        low = U128(hi: (lo.hi << s) | (lo.lo >> t), lo: lo.lo << s)
+        divisor = U128(hi: (d.hi << s) | (d.lo >> t), lo: d.lo << s)
     }
     let (upper, rem) = divide_digit(prefix, low.hi, divisor)
     let (lower, r) = divide_digit(rem, low.lo, divisor)
