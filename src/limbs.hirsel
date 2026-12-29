@@ -171,6 +171,121 @@ fn digit(mut u: Product, j: u64, v: Words, n: u64) -> u64 noalloc {
     q
 }
 
+// The reciprocal of the two leading limbs estimates a quotient word.
+// After the first correction only a one-word adjustment can remain.
+fn digit4(mut u: Product, j: u64, v: Words, inv: u64) -> u64 noalloc {
+    let high = u.w[j + 4]
+    let low = u.w[j + 3]
+    if high == v.w[3] && low == v.w[2] {
+        return digit(mut u, j, v, 4)
+    }
+    let (h, l) = int.mul_wide(inv, high)
+    let (bound, c) = int.add_carry(l, low, false)
+    let approx = int.add_carry(h, high, c).0
+    let top = int.wrapping_sub(low, int.wrapping_mul(approx, v.w[3]))
+    let (hi, lo) = int.mul_wide(approx, v.w[2])
+    let (a, borrow) = int.sub_borrow(u.w[j + 2], lo, false)
+    let b = int.sub_borrow(top, hi, borrow).0
+    let (next_a, c1) = int.sub_borrow(a, v.w[2], false)
+    let next_b = int.sub_borrow(b, v.w[3], c1).0
+    let stay = next_b >= bound
+    let q = if stay {
+        approx
+    } else {
+        int.wrapping_add(approx, 1)
+    }
+    let r2 = if stay {
+        a
+    } else {
+        next_a
+    }
+    let r3 = if stay {
+        b
+    } else {
+        next_b
+    }
+    if r3 >= v.w[3] && (r3 != v.w[3] || r2 >= v.w[2]) {
+        return digit(mut u, j, v, 4)
+    }
+    let (h0, l0) = int.mul_wide(q, v.w[0])
+    let (h1, l1) = int.mul_wide(q, v.w[1])
+    let (p1, carry) = int.add_carry(h0, l1, false)
+    let p2 = int.add_carry(h1, 0, carry).0
+    let (x0, b0) = int.sub_borrow(u.w[j], l0, false)
+    let (x1, b1) = int.sub_borrow(u.w[j + 1], p1, b0)
+    let (x2, b2) = int.sub_borrow(r2, p2, b1)
+    let (x3, negative) = int.sub_borrow(r3, 0, b2)
+    if negative {
+        return digit(mut u, j, v, 4)
+    }
+    u.w[j] = x0
+    u.w[j + 1] = x1
+    u.w[j + 2] = x2
+    u.w[j + 3] = x3
+    q
+}
+
+// A full-width divisor needs exactly four quotient digits once the
+// upper half of the product is known to fit below it.
+fn divide_full(mut u: Product, d: Words) -> Result[(Words, Words), intx.Error] noalloc {
+    let high = u.w[7]
+    if high > d.w[3]
+        || (
+            high == d.w[3]
+                && (
+                    u.w[6] > d.w[2]
+                        || (
+                            u.w[6] == d.w[2]
+                                && (u.w[5] > d.w[1] || (u.w[5] == d.w[1] && u.w[4] >= d.w[0]))
+                        )
+                )
+        ) {
+        return Error(Overflow)
+    }
+    let s: u64 = int.widen(int.leading_zeros(d.w[3]))
+    let mut v = d
+    if s != 0 {
+        let t = 64 - s
+        v.w[3] = (d.w[3] << s) | (d.w[2] >> t)
+        v.w[2] = (d.w[2] << s) | (d.w[1] >> t)
+        v.w[1] = (d.w[1] << s) | (d.w[0] >> t)
+        v.w[0] = d.w[0] << s
+        u.w[7] = (high << s) | (u.w[6] >> t)
+        u.w[6] = (u.w[6] << s) | (u.w[5] >> t)
+        u.w[5] = (u.w[5] << s) | (u.w[4] >> t)
+        u.w[4] = (u.w[4] << s) | (u.w[3] >> t)
+        u.w[3] = (u.w[3] << s) | (u.w[2] >> t)
+        u.w[2] = (u.w[2] << s) | (u.w[1] >> t)
+        u.w[1] = (u.w[1] << s) | (u.w[0] >> t)
+        u.w[0] <<= s
+    }
+    let (trial, r) = option.unwrap(int.div_wide(int.U64_MAX - v.w[3], int.U64_MAX - v.w[2], v.w[3]))
+    let (h, l) = int.mul_wide(trial, v.w[2])
+    let (sum, carry) = int.add_carry(r, v.w[3], v.w[2] != 0)
+    let twice = !carry && (sum < h || (sum == h && int.wrapping_sub(v.w[2], 1) < l))
+    let inv = int.sub_borrow(int.sub_borrow(trial, 0, r < h).0, 0, twice).0
+    let q3 = digit4(mut u, 3, v, inv)
+    let q2 = digit4(mut u, 2, v, inv)
+    let q1 = digit4(mut u, 1, v, inv)
+    let q0 = digit4(mut u, 0, v, inv)
+    let q = Words(w: [q0, q1, q2, q3])
+    if s == 0 {
+        return Ok((q, Words(w: [u.w[0], u.w[1], u.w[2], u.w[3]])))
+    }
+    let t = 64 - s
+    Ok((
+        q,
+        Words(
+            w: [
+                (u.w[0] >> s) | (u.w[1] << t),
+                (u.w[1] >> s) | (u.w[2] << t),
+                (u.w[2] >> s) | (u.w[3] << t),
+                u.w[3] >> s,
+            ],
+        ),
+    ))
+}
+
 pkg fn divide(p: Product, d: Words, width: u64) -> Result[(Words, Words), intx.Error] noalloc {
     let mut u = p
     divide_in_place(mut u, d, width)
@@ -273,7 +388,11 @@ pkg fn mul_div(
     mode: intx.Rounding,
 ) -> Result[Words, intx.Error] noalloc {
     let mut p = product(a, b, n)
-    let (base, r) = divide_in_place(mut p, d, n)?
+    let (base, r) = if n == 4 && d.w[3] != 0 {
+        divide_full(mut p, d)?
+    } else {
+        divide_in_place(mut p, d, n)?
+    }
     if !round_up(mode, (base.w[0] & 1) != 0, r, d) {
         return Ok(base)
     }
