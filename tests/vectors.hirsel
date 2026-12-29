@@ -1,4 +1,4 @@
-// Expected values from CPython's int (seed 20261222, computed once); do not edit.
+// Expected values from CPython's int (seed 20261222 plus chosen rare quotient corrections, computed once); do not edit.
 
 pub fn u128_pairs() -> String {
     #|0 0 0 0 0 0 0 0 z z
@@ -1258,6 +1258,9 @@ pub fn u256_ratios() -> String {
     #|1bffffffffffffffe4000000000000000 1 7fffffffffffffff8000000000000000 3 4 4 4
     #|7fffffffffffffff8000000000000000 fffffffffffffffe 7fffffffffffffff8000000000000000 fffffffffffffffe fffffffffffffffe fffffffffffffffe fffffffffffffffe
     #|1bffffffffffffffe4000000000000000 fffffffffffffffe 1bffffffffffffffe4000000000000000 fffffffffffffffe fffffffffffffffe fffffffffffffffe fffffffffffffffe
+    #|2fffffffffffffffffffffffffffffffdffffffffffffffff 8ea32f2e80b38011fffffffffffffffdad83c3fbdb19a0bbfffffffffffffffd 800000000000000100000000ffffffffe1df6f91e61541b6fffffffffffffffd 357d31b17043500655059c9cb47efc8f7f6db7b99bf2405f0 357d31b17043500655059c9cb47efc8f7f6db7b99bf2405f1 357d31b17043500655059c9cb47efc8f7f6db7b99bf2405f1 357d31b17043500655059c9cb47efc8f7f6db7b99bf2405f1
+    #|fffffffffffffffd00000000ffffffff00000000000000025bab1362ebcb03b2 12941fa41bb13267800000001000000001de231502641202c 100000000b2c0800000000000ba97bf9081413ec6fffffffeffffffff 12941fa40eb83c056b2a75cedb5f4ad343a1e1027576312b5a74b6cbe 12941fa40eb83c056b2a75cedb5f4ad343a1e1027576312b5a74b6cbf 12941fa40eb83c056b2a75cedb5f4ad343a1e1027576312b5a74b6cbf 12941fa40eb83c056b2a75cedb5f4ad343a1e1027576312b5a74b6cbf
+    #|23eb7f12ba340fc40c8c653972646e4cfffffffffffffffe1643266d03dc4e6c 57d7a63b2548a4648000000000000000fffffffffffffffd1a3774a5b658347c 80000000fffffffffffffffeffffffff2c577ff1959127b99d75bc33b338cd02 18a69493fc864e73ee4bf679b3ec01f0ddc9cbedb0b6153be47b7ce492a98d62 18a69493fc864e73ee4bf679b3ec01f0ddc9cbedb0b6153be47b7ce492a98d63 18a69493fc864e73ee4bf679b3ec01f0ddc9cbedb0b6153be47b7ce492a98d63 18a69493fc864e73ee4bf679b3ec01f0ddc9cbedb0b6153be47b7ce492a98d63
 }
 
 pub fn i128_pairs() -> String {
