@@ -413,14 +413,68 @@ fn divide_decimal_chunk(mut u: Product, m: u64) -> u64 noalloc {
     r
 }
 
+const HUNDRED_MILLION: u64 = 100000000
+
+// The eight decimal digits of x < 10^8 as ASCII, the first in the low byte.
+// Each step splits every lane in two by a multiply and shift that is exact
+// for the lane's range.
+fn eight_digits(x: u64) -> u64 noalloc {
+    let high = x / 10000
+    let fours = high | (int.wrapping_sub(x, int.wrapping_mul(high, 10000)) << 32)
+    let hundreds = (int.wrapping_mul(fours, 5243) >> 19) & 0x7f0000007f
+    let twos = hundreds | (int.wrapping_sub(fours, int.wrapping_mul(hundreds, 100)) << 16)
+    let tens = (int.wrapping_mul(twos, 103) >> 10) & 0xf000f000f000f
+    let ones = int.wrapping_sub(twos, int.wrapping_mul(tens, 10))
+    tens | (ones << 8) | 0x3030303030303030
+}
+
+fn put_decimal(mut out: Bytes, end: u64, digits: u64, x: u64) {
+    let mut at = end
+    let mut rest = x
+    if digits >= 16 {
+        let high = x / HUNDRED_MILLION
+        let top = high / HUNDRED_MILLION
+        list.set_word_le(
+            mut out,
+            at - 8,
+            eight_digits(int.wrapping_sub(x, int.wrapping_mul(high, HUNDRED_MILLION))),
+        )
+        list.set_word_le(
+            mut out,
+            at - 16,
+            eight_digits(int.wrapping_sub(high, int.wrapping_mul(top, HUNDRED_MILLION))),
+        )
+        at -= 16
+        rest = top
+    }
+    while rest != 0 {
+        at -= 1
+        out[at] = int.narrow(48 + rest % 10)
+        rest /= 10
+    }
+}
+
+fn decimal_string(top: u64, chunks: Inline[u64, 4], count: u64) -> String {
+    let digits = int.widen::[u32, u64](option.unwrap(int.ilog10(top))) + 1
+    let mut end = digits + count * 19
+    let mut out: Bytes = list.filled(end, 48u8)
+    for i in 0u64 .. count {
+        put_decimal(mut out, end, 19, chunks[i])
+        end -= 19
+    }
+    put_decimal(mut out, end, digits, top)
+    result.unwrap(string.from_utf8(take out))
+}
+
 pkg fn decimal(a: Words) -> String {
     if (a.w[1] | a.w[2] | a.w[3]) == 0 {
         if a.w[0] == 0 {
             return "0"
         }
-        let mut out = string.with_capacity(20)
-        string.push_uint(mut out, a.w[0], 10, 0, '0')
-        return out
+        let n = int.widen::[u32, u64](option.unwrap(int.ilog10(a.w[0]))) + 1
+        let mut buf: Bytes = list.filled(n, 48u8)
+        put_decimal(mut buf, n, n, a.w[0])
+        return result.unwrap(string.from_utf8(take buf))
     }
     let mut p = Product(w: [a.w[0], a.w[1], a.w[2], a.w[3], 0, 0, 0, 0, 0])
     let mut chunks: Inline[u64, 4] = [0; 4]
@@ -439,18 +493,7 @@ pkg fn decimal(a: Words) -> String {
             m -= 1
         }
     }
-    let cap: u64 = if count == 4 {
-        78
-    } else {
-        19 * count + 20
-    }
-    let mut out = string.with_capacity(cap)
-    string.push_uint(mut out, p.w[0], 10, 0, '0')
-    while count > 0 {
-        count -= 1
-        string.push_uint(mut out, chunks[count], 10, 19, '0')
-    }
-    out
+    decimal_string(p.w[0], chunks, count)
 }
 
 pkg fn hex(a: Words) -> String {
